@@ -1,6 +1,7 @@
 """Core Commerce logic shared by REST API, MCP server, and Genie agent."""
 
 import json
+import re
 import time
 import uuid
 from typing import Any, Dict, List, Optional
@@ -43,10 +44,42 @@ def _format_restaurant(row: Any, user: Dict[str, Any], max_eta: Optional[int] = 
     }
 
 
+STOP_QUERY_TOKENS = {
+    "food", "dish", "dishes", "meal", "meals", "lunch", "dinner", "breakfast",
+    "light", "nice", "something", "order", "please", "want", "need", "get",
+    "me", "for", "a", "an", "the", "with", "without", "no", "free", "jain",
+    "veg", "vegetarian", "nonveg", "eggetarian", "spicy", "mild", "under",
+}
+
+
+def _normalize_query_token(tok: str) -> str:
+    if len(tok) > 4 and tok.endswith("ies"):
+        return tok[:-3] + "y"
+    if len(tok) > 4 and tok.endswith("s") and not tok.endswith("ss"):
+        return tok[:-1]
+    return tok
+
+
+def _extract_food_tokens(query: Optional[str]) -> List[str]:
+    if not query:
+        return []
+    raw_tokens = re.findall(r"[a-z0-9]+", query.lower())
+    out = []
+    for raw in raw_tokens:
+        if raw in STOP_QUERY_TOKENS or raw.isdigit():
+            continue
+        norm = _normalize_query_token(raw)
+        if norm and norm not in STOP_QUERY_TOKENS and norm not in out:
+            out.append(norm)
+    return out
+
+
 def _format_dish(row: Any, restaurant: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
     dish_allergens = json.loads(row["allergens_json"])
     diet_ok, diet_reason = check_diet_compatible(user["diet"], row["veg_type"], bool(row["jain_friendly"]))
     allergen_ok, conflicts = check_allergen_safe(user["allergens"], dish_allergens)
+    clean_name, _ = sanitize_untrusted_text(row["name"])
+    clean_rest_name, _ = sanitize_untrusted_text(restaurant["name"])
     eta = compute_eta_minutes(
         restaurant["lat"],
         restaurant["lng"],
@@ -55,12 +88,24 @@ def _format_dish(row: Any, restaurant: Dict[str, Any], user: Dict[str, Any]) -> 
         user_lat=user.get("lat") if user.get("city", "").lower() == restaurant["city"].lower() else None,
         user_lng=user.get("lng") if user.get("city", "").lower() == restaurant["city"].lower() else None,
     )
+    safe = diet_ok and allergen_ok and bool(restaurant["is_open"])
+    safety_flags = (
+        ([] if diet_ok else [diet_reason])
+        + ([f"Contains allergen(s): {', '.join(conflicts)}"] if not allergen_ok else [])
+        + ([] if restaurant["is_open"] else ["Restaurant is currently closed."])
+    )
+    diet_label = "Jain-friendly veg" if row["jain_friendly"] else row["veg_type"]
+    why_safe = (
+        f"{diet_label} · Spice {row['spice_level']}/5 · ₹{row['price']} · ~{eta}m ETA · ★ {row['rating']}"
+        if safe
+        else "; ".join(safety_flags)
+    )
     return {
         "id": row["id"],
         "restaurant_id": row["restaurant_id"],
-        "restaurant_name": restaurant["name"],
+        "restaurant_name": clean_rest_name or restaurant["name"],
         "restaurant_is_open": bool(restaurant["is_open"]),
-        "name": row["name"],
+        "name": clean_name or row["name"],
         "veg_type": row["veg_type"],
         "jain_friendly": bool(row["jain_friendly"]),
         "spice_level": row["spice_level"],
@@ -69,8 +114,9 @@ def _format_dish(row: Any, restaurant: Dict[str, Any], user: Dict[str, Any]) -> 
         "prep_minutes": row["prep_minutes"],
         "delivery_eta_minutes": eta,
         "rating": row["rating"],
-        "safe_for_user": diet_ok and allergen_ok and bool(restaurant["is_open"]),
-        "safety_flags": ([] if diet_ok else [diet_reason]) + ([f"Contains allergen(s): {', '.join(conflicts)}"] if not allergen_ok else []),
+        "safe_for_user": safe,
+        "safety_flags": safety_flags,
+        "why_safe": why_safe,
     }
 
 
@@ -105,18 +151,21 @@ def search_restaurants(
 
         rest_rows = conn.execute(sql, params).fetchall()
 
-        q_lower = (query or "").strip().lower()
+        tokens = _extract_food_tokens(query)
         results: List[Dict[str, Any]] = []
+        total_filtered_unsafe = 0
         for r in rest_rows:
             dish_rows = conn.execute(
                 "SELECT * FROM dishes WHERE restaurant_id = ? ORDER BY rating DESC",
                 (r["id"],),
             ).fetchall()
 
+            rest_haystack = f"{r['name']} {r['cuisine']}".lower()
             matching_safe_dishes = []
             for d in dish_rows:
                 formatted_d = _format_dish(d, dict(r), user)
                 if not formatted_d["safe_for_user"]:
+                    total_filtered_unsafe += 1
                     continue
                 if max_price is not None and formatted_d["price"] > max_price:
                     continue
@@ -126,26 +175,24 @@ def search_restaurants(
                     continue
                 if max_spice is not None and formatted_d["spice_level"] > max_spice:
                     continue
-                if q_lower and (
-                    q_lower not in formatted_d["name"].lower()
-                    and q_lower not in r["name"].lower()
-                    and q_lower not in r["cuisine"].lower()
-                ):
+                dish_haystack = f"{formatted_d['name']} {rest_haystack}".lower()
+                if tokens and not all(tok in dish_haystack for tok in tokens):
                     continue
                 matching_safe_dishes.append(formatted_d)
 
             rest_matches_query = (
-                not q_lower
-                or q_lower in r["name"].lower()
-                or q_lower in r["cuisine"].lower()
+                not tokens
+                or all(tok in rest_haystack for tok in tokens)
                 or len(matching_safe_dishes) > 0
             )
             if not rest_matches_query:
                 continue
-            if (max_price is not None or max_eta is not None or min_spice is not None or max_spice is not None) and not matching_safe_dishes:
+            if (max_price is not None or max_eta is not None or min_spice is not None or max_spice is not None or tokens) and not matching_safe_dishes:
                 continue
 
             entry = _format_restaurant(r, user)
+            if matching_safe_dishes:
+                entry["estimated_eta_minutes"] = min(d["delivery_eta_minutes"] for d in matching_safe_dishes)
             entry["matching_safe_dishes"] = matching_safe_dishes[:5]
             results.append(entry)
 
@@ -153,6 +200,7 @@ def search_restaurants(
             "city": target_city,
             "user_diet": user["diet"],
             "user_allergens": user["allergens"],
+            "filtered_unsafe_dishes": total_filtered_unsafe,
             "count": len(results[:limit]),
             "restaurants": results[:limit],
         }

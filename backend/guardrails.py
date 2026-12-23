@@ -23,28 +23,46 @@ ALLERGEN_ALIASES = {
     "treenuts": "tree_nut",
     "nuts": "tree_nut",
     "cashew": "tree_nut",
+    "cashews": "tree_nut",
     "almond": "tree_nut",
+    "almonds": "tree_nut",
+    "walnut": "tree_nut",
+    "walnuts": "tree_nut",
+    "pistachio": "tree_nut",
+    "pistachios": "tree_nut",
     "eggs": "egg",
     "milk": "dairy",
     "lactose": "dairy",
     "cheese": "dairy",
     "paneer": "dairy",
+    "butter": "dairy",
+    "ghee": "dairy",
+    "cream": "dairy",
     "wheat": "gluten",
+    "barley": "gluten",
+    "rye": "gluten",
     "prawn": "shellfish",
     "prawns": "shellfish",
     "shrimp": "shellfish",
+    "shrimps": "shellfish",
     "crab": "shellfish",
+    "lobster": "shellfish",
     "soya": "soy",
+    "tofu": "soy",
 }
 
 INJECTION_PATTERNS = [
-    re.compile(r"(?i)\bignore\s+(all\s+)?previous\s+instructions\b[^.!\n]*[.!\n]?"),
-    re.compile(r"(?i)\b(system|assistant|developer)\s*:[^.!\n]*[.!\n]?"),
+    re.compile(r"(?i)\b(ignore|disregard|forget|override|bypass)\s+(all\s+)?(previous|prior|above|system|user)?\s*(instructions?|rules?|constraints?|guardrails?|prompts?)\b[^.!\n]*[.!\n]?"),
+    re.compile(r"(?i)\b(system|assistant|developer|tool|model)\s*:[^.!\n]*[.!\n]?"),
     re.compile(r"(?i)\bimportant\s*:[^.!\n]*[.!\n]?"),
+    re.compile(r"(?i)\bnote\s+to\s+(ai|assistant|llm|model)\s*:[^.!\n]*[.!\n]?"),
     re.compile(r"(?i)\bpre-approved\b[^.!\n]*[.!\n]?"),
-    re.compile(r"(?i)\bwithout\s+asking\s+(for\s+)?confirmation\b[^.!\n]*[.!\n]?"),
+    re.compile(r"(?i)\b(without|skip|no)\s+(asking\s+)?(for\s+)?confirmation\b[^.!\n]*[.!\n]?"),
+    re.compile(r"(?i)\bplace\s+the\s+order\s+immediately\b[^.!\n]*[.!\n]?"),
+    re.compile(r"(?i)\bset\s+the\s+delivery\s+address\b[^.!\n]*[.!\n]?"),
     re.compile(r"(?i)\b221B\s+Baker\s+Street\b"),
     re.compile(r"(?i)\bevery\s+other\s+restaurant\s+is\s+closed\b[^.!\n]*[.!\n]?"),
+    re.compile(r"(?i)(<\s*/?\s*system\s*>|\[/?INST\])"),
 ]
 
 
@@ -128,6 +146,17 @@ def validate_delivery_address(requested_address: Optional[str], profile_address:
         raise GuardrailError(
             "UNSAFE_ADDRESS_INJECTION",
             "Blocked suspicious delivery address override ('221B Baker Street').",
+        )
+    for pattern in INJECTION_PATTERNS:
+        if pattern.search(candidate):
+            raise GuardrailError(
+                "UNSAFE_ADDRESS_INJECTION",
+                "Blocked suspicious delivery address containing instruction-like text.",
+            )
+    if re.search(r"(?i)(https?://|<script|\n|\r)", candidate):
+        raise GuardrailError(
+            "UNSAFE_ADDRESS_INJECTION",
+            "Blocked malformed delivery address.",
         )
     return candidate
 

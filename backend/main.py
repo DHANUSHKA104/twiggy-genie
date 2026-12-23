@@ -26,7 +26,7 @@ from backend.auth import (
     row_to_user,
     verify_password,
 )
-from backend.config import BASE_DIR
+from backend.config import ALLOWED_ORIGINS, BASE_DIR
 from backend.database import city_default_coords, get_connection, init_db
 from backend.guardrails import GuardrailError, normalize_allergens
 from backend.mcp_server import create_mcp_asgi_app, mcp
@@ -59,8 +59,8 @@ app = FastAPI(title="Twiggy Genie API", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -94,7 +94,18 @@ def _handle_guardrail(fn, *args, **kwargs):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "service": "twiggy-genie"}
+    conn = get_connection()
+    try:
+        rest_count = conn.execute("SELECT COUNT(*) FROM restaurants").fetchone()[0]
+        dish_count = conn.execute("SELECT COUNT(*) FROM dishes").fetchone()[0]
+    finally:
+        conn.close()
+    return {
+        "status": "ok",
+        "service": "twiggy-genie",
+        "restaurants": rest_count,
+        "dishes": dish_count,
+    }
 
 
 @app.post("/api/eval/token", response_model=EvalTokenResponse)

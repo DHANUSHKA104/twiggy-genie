@@ -7,6 +7,7 @@ import {
   CloudRain,
   Mic,
   MicOff,
+  RotateCcw,
   Send,
   Sparkles,
   User,
@@ -53,7 +54,14 @@ function ToolTrace({ tools }) {
               )}
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono font-semibold text-stone-800">{t.tool}</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="font-mono font-semibold text-stone-800">{t.tool}</span>
+                    {t.via_mcp && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 font-semibold">
+                        MCP
+                      </span>
+                    )}
+                  </span>
                   {t.duration_ms != null && <span className="text-[11px] text-stone-400">{t.duration_ms}ms</span>}
                 </div>
                 {t.args && Object.keys(t.args).length > 0 && (
@@ -76,15 +84,14 @@ function ToolTrace({ tools }) {
 }
 
 export default function ChatPanel({ user, preferences, onCartUpdate, onOrdersUpdate, externalMessages }) {
-  const [messages, setMessages] = useState([
-    {
-      role: 'assistant',
-      content: `Hi ${user.name}! I'm Genie. Your guardrails are active (${user.diet}${
-        user.allergens?.length ? `, no ${user.allergens.join(', ')}` : ''
-      }, ₹${user.budget} budget in ${user.city}). What are you craving?`,
-      tools: [],
-    },
-  ])
+  const initialGreeting = {
+    role: 'assistant',
+    content: `Hi ${user.name}! I'm Genie. Your guardrails are active (${user.diet}${
+      user.allergens?.length ? `, no ${user.allergens.join(', ')}` : ''
+    }, ₹${user.budget} budget in ${user.city}). What are you craving?`,
+    tools: [],
+  }
+  const [messages, setMessages] = useState([initialGreeting])
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [weatherHint, setWeatherHint] = useState('')
@@ -266,6 +273,15 @@ export default function ChatPanel({ user, preferences, onCartUpdate, onOrdersUpd
             title="Toggle voice replies"
           >
             {voiceOut ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setMessages([initialGreeting])}
+            className="p-1.5 rounded-lg border bg-white border-stone-200 text-stone-600 hover:bg-stone-100 disabled:opacity-40"
+            title="Reset conversation"
+          >
+            <RotateCcw className="w-4 h-4" />
           </button>
         </div>
       </div>

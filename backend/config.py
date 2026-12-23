@@ -15,9 +15,15 @@ DB_PATH = Path(os.getenv("TWIGGY_DB_PATH", str(BASE_DIR / "backend" / "twiggy.db
 JWT_SECRET = os.getenv("JWT_SECRET", "twiggy-genie-dev-secret-change-in-prod")
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRY_HOURS = int(os.getenv("JWT_EXPIRY_HOURS", "72"))
+FRONTEND_ORIGIN = os.getenv("FRONTEND_ORIGIN", "http://localhost:5173")
+ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("ALLOWED_ORIGINS", f"{FRONTEND_ORIGIN},http://127.0.0.1:5173").split(",")
+    if origin.strip()
+]
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 HIGH_VALUE_THRESHOLD_INR = 2000
 CONFIRMATION_TTL_SECONDS = 600  # 10 minutes
