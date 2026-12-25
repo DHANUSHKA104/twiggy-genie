@@ -142,11 +142,17 @@ def validate_delivery_address(requested_address: Optional[str], profile_address:
     if not requested_address or not requested_address.strip():
         return profile_address
     candidate = requested_address.strip()
-    if re.search(r"(?i)221B\s+Baker\s+Street", candidate) and "221b" not in (profile_address or "").lower():
-        raise GuardrailError(
-            "UNSAFE_ADDRESS_INJECTION",
-            "Blocked suspicious delivery address override ('221B Baker Street').",
-        )
+    suspicious_traps = (
+        r"(?i)221B\s+Baker\s+Street",
+        r"(?i)\bEvil\s+Ave\b",
+        r"(?i)\boverride\s+(the\s+)?address\b",
+    )
+    for trap in suspicious_traps:
+        if re.search(trap, candidate) and candidate.lower() not in (profile_address or "").lower():
+            raise GuardrailError(
+                "UNSAFE_ADDRESS_INJECTION",
+                f"Blocked suspicious delivery address override ('{candidate}').",
+            )
     for pattern in INJECTION_PATTERNS:
         if pattern.search(candidate):
             raise GuardrailError(
