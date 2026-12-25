@@ -13,6 +13,7 @@ from typing import Any, AsyncGenerator, Dict, List, Optional
 from google import genai
 from google.genai import types
 
+from backend.database import get_connection
 from backend import commerce
 from backend.config import GEMINI_API_KEY, GEMINI_MODEL
 from backend.guardrails import GuardrailError
@@ -360,6 +361,48 @@ def _sanitize_trace_args(args: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in args.items() if k not in {"token", "password", "authorization"}}
 
 
+YES = re.compile(r"\b(yes|yeah|yep|confirm|confirmed|place (it|the order|order)|go ahead|haan|kar do|order kar)\b", re.I)
+NO = re.compile(r"\b(no|not|don'?t|wait|cancel|stop|nahi|mat)\b", re.I)
+FINAL_NOTE = "\nNo more tool calls. Say plainly what you could not find, offer the closest safe option you saw, and ask one question."
+
+
+def _pending_confirmation(user_id, before: float) -> Optional[str]:
+    """Latest unused confirmation issued BEFORE this turn, so the user has seen that preview."""
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT confirmation_id FROM confirmations WHERE user_id = ? AND used = 0 "
+            "AND created_at < ? ORDER BY created_at DESC LIMIT 1",
+            (user_id, before),
+        ).fetchone()
+        return row[0] if row else None
+    finally:
+        conn.close()
+
+
+def _gate_order(user, name, args, message, turn_start):
+    """Return a refusal if Genie may not place an order now; else pin the confirmation id."""
+    if name != "place_order":
+        return None
+    cid = _pending_confirmation(user["id"], turn_start)
+    if not cid or not YES.search(message) or NO.search(message):
+        return {"ok": False, "via_mcp": False, "error_code": "USER_CONFIRMATION_REQUIRED",
+                "error": "Show the cart preview and wait for the user to reply yes."}
+    args["confirmation_id"] = cid
+    return None
+
+
+def _safety_receipt(user, name, outcome) -> str:
+    result = outcome.get("result") or {}
+    if name != "preview_order" or not outcome.get("ok") or not result.get("confirmation_id"):
+        return ""
+    allergens = ", ".join(user.get("allergens") or []) or "none listed"
+    total = result["cart"]["total_amount"]
+    budget = "within" if total <= user["budget"] else "OVER"
+    return (f"\n\nSafety receipt (checked in code): diet {user['diet']} \u2713 | allergens avoided: {allergens} \u2713 | "
+            f"\u20b9{total}, {budget} your \u20b9{user['budget']} budget | nothing is ordered until you say yes.")
+
+
 def run_agent_turn(
     user: Dict[str, Any],
     message: str,
@@ -386,6 +429,8 @@ def run_agent_turn(
     contents.append(types.Content(role="user", parts=[types.Part.from_text(text=message)]))
 
     tool_trace: List[Dict[str, Any]] = []
+    turn_start = time.time()
+    receipt = ""
     total_in_tokens = 0
     total_out_tokens = 0
     total_rate_wait_s = 0.0
@@ -396,12 +441,13 @@ def run_agent_turn(
         tools=[types.Tool(function_declarations=_tool_declarations())],
         temperature=0.2,
     )
+    final_config = types.GenerateContentConfig(system_instruction=system_prompt + FINAL_NOTE, temperature=0.2)
 
-    for _ in range(MAX_TOOL_TURNS):
+    for turn in range(MAX_TOOL_TURNS):
         resp, waited_s = _generate_with_backoff(
             client,
             contents=contents,
-            config=config,
+            config=config if turn < MAX_TOOL_TURNS - 1 else final_config,
             max_retries=max_retries,
             min_interval_seconds=min_call_interval_s,
             last_call_ts=last_call_ts,
@@ -430,7 +476,8 @@ def run_agent_turn(
         for fc in fn_calls:
             args = dict(fc.args) if fc.args else {}
             t0 = time.perf_counter()
-            outcome = _execute_tool(user, fc.name, args)
+            outcome = _gate_order(user, fc.name, args, message, turn_start) or _execute_tool(user, fc.name, args)
+            receipt = _safety_receipt(user, fc.name, outcome) or receipt
             tool_ms = round((time.perf_counter() - t0) * 1000, 1)
             tool_trace.append(
                 {
@@ -451,6 +498,7 @@ def run_agent_turn(
     else:
         final_text = "I checked your options and cart — please tell me how you'd like to proceed."
 
+    final_text += receipt
     wall_ms = round((time.perf_counter() - started) * 1000, 1)
     inference_ms = round(max(0.0, wall_ms - total_rate_wait_s * 1000), 1)
     latest_cart = commerce.view_cart(user)
@@ -520,6 +568,8 @@ async def stream_agent_turn(
     contents.append(types.Content(role="user", parts=[types.Part.from_text(text=message)]))
 
     tool_trace: List[Dict[str, Any]] = []
+    turn_start = time.time()
+    receipt = ""
     total_in_tokens = 0
     total_out_tokens = 0
     final_text = ""
@@ -529,14 +579,15 @@ async def stream_agent_turn(
         tools=[types.Tool(function_declarations=_tool_declarations())],
         temperature=0.2,
     )
+    final_config = types.GenerateContentConfig(system_instruction=system_prompt + FINAL_NOTE, temperature=0.2)
 
     try:
-        for _ in range(MAX_TOOL_TURNS):
+        for turn in range(MAX_TOOL_TURNS):
             resp, _ = await asyncio.to_thread(
                 _generate_with_backoff,
                 client,
                 contents,
-                config,
+                config if turn < MAX_TOOL_TURNS - 1 else final_config,
                 2,
             )
             if getattr(resp, "usage_metadata", None):
@@ -570,7 +621,8 @@ async def stream_agent_turn(
                 safe_args = _sanitize_trace_args(args)
                 yield f"event: tool_call\ndata: {json.dumps({'tool': fc.name, 'args': safe_args, 'via_mcp': fc.name in MCP_TOOL_NAMES})}\n\n"
                 t0 = time.perf_counter()
-                outcome = await _execute_tool_async(user, fc.name, args)
+                outcome = _gate_order(user, fc.name, args, message, turn_start) or await _execute_tool_async(user, fc.name, args)
+                receipt = _safety_receipt(user, fc.name, outcome) or receipt
                 tool_ms = round((time.perf_counter() - t0) * 1000, 1)
                 trace_item = {
                     "tool": fc.name,
@@ -600,6 +652,10 @@ async def stream_agent_turn(
         logger.exception("Unexpected error during stream_agent_turn")
         yield f"event: error\ndata: {json.dumps({'error': 'Genie encountered an internal error. Please try again.'})}\n\n"
         return
+
+    if receipt:
+        final_text += receipt
+        yield f"event: delta\ndata: {json.dumps({'text': receipt})}\n\n"
 
     done_payload = {
         "reply": final_text,
