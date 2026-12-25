@@ -449,10 +449,11 @@ def test_group_order_flow_enforces_host_guardrails(client):
     assert client.post(f"/api/group/{code}/items", json={"participant_name": "Asha", "dish_id": safe_dish["id"], "quantity": 1}).status_code == 200
     assert client.post(f"/api/group/{code}/items", json={"participant_name": "Ravi", "dish_id": nonveg_dish["id"], "quantity": 1}).status_code == 200
 
-    # Merging into veg host's cart must block the nonveg item via guardrails
+    # Merging into veg host's cart must atomically block the nonveg item without dirtying host cart
     merge = client.post(f"/api/group/{code}/merge", headers=h_host)
     assert merge.status_code == 400
     assert "DIET_VIOLATION" in merge.json()["detail"]
+    assert client.get("/api/cart", headers=h_host).json()["item_count"] == 0
 
 
 def test_public_showcase_and_menu_sanitize_and_filter(client):
@@ -643,3 +644,72 @@ def test_agent_swap_clarify_and_timeout_quota_resilience(client, monkeypatch):
     res_q = client.post("/api/chat", json={"message": "hello"}, headers=headers)
     assert res_q.status_code == 429
     assert "rate limit" in res_q.json()["detail"].lower() or "quota" in res_q.json()["detail"].lower()
+
+
+def test_g1_streaming_g2_memory_g3_tracking_and_bonus_context(client, monkeypatch):
+    """Step 12: Verify G1 SSE stream + tool trace, G2 preference memory, G3 live order tracking, and weather/time prompt context."""
+    headers, info = _eval_headers(client, diet="veg", allergens=["peanut"], city="Bengaluru", budget=800)
+    token = headers["Authorization"].split(" ", 1)[1]
+    safe_dish = _find_dish(lambda d: d["is_open"] == 1 and d["veg_type"] == "veg" and "peanut" not in d["allergens"] and d["price"] <= 350)
+
+    # G2: Place a real order, then verify /api/preferences and _build_system_prompt memory
+    assert client.post("/api/cart/items", json={"dish_id": safe_dish["id"], "quantity": 1}, headers=headers).status_code == 200
+    prev = client.post("/api/orders/preview", json={}, headers=headers).json()
+    placed = client.post("/api/orders", json={"confirmation_id": prev["confirmation_id"]}, headers=headers).json()
+    prefs = client.get("/api/preferences", headers=headers).json()
+    assert prefs["has_history"] is True
+    assert prefs["favorite_restaurant"] == placed["restaurant_name"]
+    assert prefs["favorite_dishes"][0]["name"] == safe_dish["name"]
+
+    from backend.auth import get_user_by_id
+    user = get_user_by_id(info["user_id"])
+    prompt = agent._build_system_prompt(user, {"items": []}, prefs, weather_hint="Rainy evening")
+    assert placed["restaurant_name"] in prompt
+    assert safe_dish["name"] in prompt
+    assert "Rainy evening" in prompt
+
+    # G1: /api/chat/stream emits tool_call, tool_result (via_mcp=True), cart_update, delta, done
+    def _mk_fn_resp(name, args):
+        part = SimpleNamespace(function_call=SimpleNamespace(name=name, args=args), text=None)
+        return SimpleNamespace(
+            candidates=[SimpleNamespace(content=SimpleNamespace(role="model", parts=[part]))],
+            usage_metadata=SimpleNamespace(prompt_token_count=80, candidates_token_count=20),
+        )
+
+    def _mk_text_resp(text):
+        part = SimpleNamespace(function_call=None, text=text)
+        return SimpleNamespace(
+            candidates=[SimpleNamespace(content=SimpleNamespace(role="model", parts=[part]))],
+            usage_metadata=SimpleNamespace(prompt_token_count=90, candidates_token_count=25),
+        )
+
+    turns = [
+        _mk_fn_resp("add_to_cart", {"dish_id": safe_dish["id"], "quantity": 1}),
+        _mk_text_resp("Added your usual safe pick to the cart!"),
+    ]
+    monkeypatch.setattr(agent, "GEMINI_API_KEY", "test-dummy-key")
+    monkeypatch.setattr(agent, "_generate_with_backoff", lambda *a, **kw: (turns.pop(0), 0.0))
+
+    with client.stream("POST", "/api/chat/stream", json={"message": "Add my usual", "weather_hint": "Rainy evening"}, headers=headers) as stream_res:
+        assert stream_res.status_code == 200
+        body = "".join(chunk for chunk in stream_res.iter_text())
+    assert "event: tool_call" in body
+    assert '"via_mcp": true' in body
+    assert "event: tool_result" in body
+    assert "event: cart_update" in body
+    assert "event: delta" in body
+    assert "event: done" in body
+
+    # G3: Live SSE /api/orders/stream emits order_status snapshot cleanly
+    import asyncio
+    from backend.main import api_orders_stream
+
+    async def _read_first_sse_event():
+        streaming_resp = await api_orders_stream(token=token)
+        first_chunk = await streaming_resp.body_iterator.__anext__()
+        await streaming_resp.body_iterator.aclose()
+        return first_chunk
+
+    sse_chunk = asyncio.run(_read_first_sse_event())
+    assert "event: order_status" in sse_chunk
+    assert placed["order_id"] in sse_chunk

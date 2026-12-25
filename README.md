@@ -95,12 +95,17 @@ curl -X POST http://127.0.0.1:8000/api/eval/token \
 | **M4** Multi-turn Genie agent | Verified | `"make it two"`, `"swap for less spicy"`, single clarifying question when ambiguous, preview + wait for `"yes"`, retry + clear error on LLM timeouts (`504`) and quota (`429`) |
 | **M5** Code-level guardrails | Verified | Diet hierarchy, allergen aliases, `>₹2,000` two-step confirmation, server-side cart-bound `confirmation_id`, prompt-injection sanitization, address hijack rejection |
 | **M6** Evals & tests | Verified | `12/12` `pytest` suites + sequential 25-intent eval in `evals/latest_report.json` |
-| **G1–G3** Streaming, memory, live tracking | Verified | SSE tool trace (`G1`), preference memory (`G2`), live SSE order push (`G3`) |
-| **Bonus** Food-first UI, voice, Hinglish, group orders | Verified | Food discovery UI with 53 verified local food images, Web Speech voice toggle, Hinglish support, time-of-day context, shared-link group orders |
+| **G1** Streaming replies + visible tool trace | **Working (Verified)** | `POST /api/chat/stream` emits `tool_call`, `tool_result` (`via_mcp=true`), `cart_update`, `delta`, and `done`; verified via pytest + live Gemini SSE |
+| **G2** Preference memory ("your usual?") | **Working (Verified)** | `/api/preferences` aggregates past orders, updates automatically on chat & cart orders, renders banner in `HomeView`/`ChatPanel`, and injects into Genie prompt (`verified live with Gemini`) |
+| **G3** Live order tracking pushed via SSE | **Working (Verified)** | `GET /api/orders/stream?token=...` pushes `order_status` SSE updates into chat & `OrdersView` as orders advance `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` |
+| **Bonus: Hinglish ordering** | **Working (Verified)** | Prompt + SSE chat handles Hinglish inputs (`"Kuch teekha veg dinner under 300..."`) cleanly (`verified live with Gemini`) |
+| **Bonus: Time-of-day & weather suggestions** | **Working (Verified)** | `_time_of_day_context(weather_hint)` injects IST meal window + UI weather dropdown (`Rainy evening`, `Hot afternoon`, `Chilly night`) into Genie prompts (`verified live`) |
+| **Bonus: Group orders (`?group=CODE`)** | **Working (Verified)** | `/api/group`, guest add link, and atomic `merge_group_items()` host-guardrail validation verified via pytest & live HTTP (`400 DIET_VIOLATION` leaves host cart untouched) |
+| **Bonus: Voice ordering (Speech in/out)** | **Partially Tested (`NOT TESTED` live audio)** | `ChatPanel.jsx` implements browser `SpeechRecognition`/`webkitSpeechRecognition` & `speechSynthesis` with inline fallback notice; physical microphone/speaker capture in Chrome/Edge was not run headlessly |
 
 ---
 
-## Eight MCP Tools (`/mcp`)
+## Eight MCP Tools (`/mcp`) & Real Client Verification
 
 Every tool returns structured JSON matching its typed `outputSchema` (including `ok: bool` and `error: {code, message, details}` with `isError=true` on guardrail failures):
 1. `search_restaurants(query?, cuisine?, city?, veg?, max_price?, min_rating?, max_eta?, min_spice?, max_spice?, only_open=True)`
@@ -111,6 +116,28 @@ Every tool returns structured JSON matching its typed `outputSchema` (including 
 6. `place_order(confirmation_id, delivery_address?)`
 7. `track_order(order_id)`
 8. `cancel_order(order_id)`
+
+### Tested External Clients
+- **MCP Inspector CLI (`@modelcontextprotocol/inspector --cli`) — Verified (`PASS`):** Ran `--method tools/list --strict` (exit code `0`, 0 schema issues across all 8 tools) and executed all 8 tools + negative `INVALID_CONFIRMATION_ID` rejection over Streamable HTTP against `/mcp` with an eval Bearer token from `POST /api/eval/token`.
+- **Official Python MCP SDK (`ClientSession` + `streamable_http_client`) — Verified (`PASS`):** Initialized session (`Twiggy Genie MCP`), verified `inputSchema` & `outputSchema`, and executed all 8 tools end-to-end.
+- **Cursor / Claude Desktop GUI — `NOT TESTED` locally:** Connect either client using the same Streamable HTTP endpoint and Bearer token:
+  ```json
+  {
+    "mcpServers": {
+      "twiggy-genie": {
+        "type": "http",
+        "url": "http://127.0.0.1:8000/mcp",
+        "headers": {
+          "Authorization": "Bearer <TOKEN_FROM_POST_/api/eval/token>"
+        }
+      }
+    }
+  }
+  ```
+  Or launch MCP Inspector Web UI directly:
+  ```bash
+  npx @modelcontextprotocol/inspector http://127.0.0.1:8000/mcp --transport http --header "Authorization: Bearer <TOKEN>"
+  ```
 
 ---
 
@@ -144,7 +171,7 @@ Eval rules: strictly sequential execution with 4.5s inter-call pacing, bounded e
 | Total rate-limit pacing & backoff wait | `158,602.0 ms` |
 | Total estimated Gemini API cost | `$0.067238` |
 
-Automated regression tests (`pytest -v tests/test_twiggy.py`): **`12 / 12 passed`** (`23.99s`).
+Automated regression tests (`pytest -v tests/test_twiggy.py`): **`13 / 13 passed`**.
 
 ---
 
