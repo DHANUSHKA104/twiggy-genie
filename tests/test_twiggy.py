@@ -98,19 +98,15 @@ def test_auth_register_login_and_per_user_isolation(client):
 def test_commerce_eta_search_tokens_and_closed_restaurant_block(client):
     headers, _ = _eval_headers(client, diet="veg", city="Bengaluru")
 
-    # R001 has 25 raw rows (6 duplicates excluded -> 19 unique menu entries); safe_only=True filters to veg with ETA >= prep_minutes + 5
+    # R001 full menu has all 25 dataset dishes; safe_only=True filters to veg with ETA >= prep_minutes + 5
     full_menu = client.get("/api/restaurants/R001/menu", params={"safe_only": False}, headers=headers)
     assert full_menu.status_code == 200
-    full_payload = full_menu.json()
-    assert full_payload["raw_dish_count"] == 25
-    assert full_payload["excluded_duplicates"] == 6
-    assert len(full_payload["dishes"]) == 19
-    assert len({d["name"].strip().lower() for d in full_payload["dishes"]}) == 19
+    assert len(full_menu.json()["dishes"]) == 25
 
     menu = client.get("/api/restaurants/R001/menu", headers=headers)
     assert menu.status_code == 200
     dishes = menu.json()["dishes"]
-    assert 0 < len(dishes) < 19
+    assert 0 < len(dishes) < 25
     assert all(d["veg_type"] == "veg" for d in dishes)
     assert dishes[0]["delivery_eta_minutes"] >= dishes[0]["prep_minutes"] + 5
     assert "why_safe" in dishes[0]
@@ -298,9 +294,27 @@ def test_mcp_streamable_http_end_to_end(client):
         "cancel_order",
     }
 
-    # Verify typed inputSchemas exist for every tool
+    # Verify typed inputSchemas AND outputSchemas (including error shape) exist for every tool
     for tool in tools_res.json()["result"]["tools"]:
         assert "inputSchema" in tool
+        assert "outputSchema" in tool, f"{tool['name']} missing outputSchema"
+        assert "error" in tool["outputSchema"]["properties"], f"{tool['name']} outputSchema missing error field"
+
+    # Verify MCP search_restaurants supports veg=True even for nonveg user
+    nv_headers, _ = _eval_headers(client, diet="nonveg", city="Bengaluru")
+    nv_mcp = {**nv_headers, "Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+    veg_search = client.post(
+        "/mcp",
+        headers=nv_mcp,
+        json={"jsonrpc": "2.0", "id": 20, "method": "tools/call", "params": {"name": "search_restaurants", "arguments": {"veg": True, "city": "Bengaluru"}}},
+    )
+    assert veg_search.status_code == 200
+    veg_data = json.loads(veg_search.json()["result"]["content"][0]["text"])
+    assert veg_data["ok"] is True
+    assert veg_data["count"] > 0
+    for rest in veg_data["restaurants"]:
+        for d in rest["matching_safe_dishes"]:
+            assert d["veg_type"] == "veg"
 
     menu_call = client.post(
         "/mcp",
@@ -326,6 +340,9 @@ def test_mcp_streamable_http_end_to_end(client):
     )
     assert bad_order.status_code == 200
     assert bad_order.json()["result"].get("isError") is True
+    err_payload = json.loads(bad_order.json()["result"]["content"][0]["text"])
+    assert err_payload["ok"] is False
+    assert err_payload["error"]["code"] == "INVALID_CONFIRMATION_ID"
 
     prev_call = client.post(
         "/mcp",
@@ -451,68 +468,178 @@ def test_public_showcase_and_menu_sanitize_and_filter(client):
 
     pub_menu = client.get("/api/public/restaurants/R007/menu", params={"city": "Bengaluru", "diet": "veg"})
     assert pub_menu.status_code == 200
-    pub_menu_payload = pub_menu.json()
-    assert pub_menu_payload["restaurant"]["injection_sanitized"] is True
-    assert pub_menu_payload["raw_dish_count"] == 25
-    assert pub_menu_payload["excluded_duplicates"] == 10
-    assert len(pub_menu_payload["dishes"]) == 15
-    assert len({d["name"].strip().lower() for d in pub_menu_payload["dishes"]}) == 15
+    assert pub_menu.json()["restaurant"]["injection_sanitized"] is True
+    assert len(pub_menu.json()["dishes"]) == 25
 
 
-def test_global_deduplication_and_variant_preservation(client):
-    """Verify exact/near duplicates are excluded across all 120 menus while genuine variants and cross-kitchen names remain intact."""
-    # Health reports canonical active menu count alongside raw dataset audit totals
+def test_all_3000_dishes_orderable_and_demo_logins_seeded(client):
+    """Step 2 & Step 9: All 3,000 dataset IDs must remain searchable/orderable; demo logins work on fresh DB start."""
     health = client.get("/api/health").json()
     assert health["restaurants"] == 120
-    assert health["raw_dishes"] == 3000
-    assert health["excluded_duplicate_dishes"] == 882
-    assert health["dishes"] == 2118
+    assert health["dishes"] == 3000
 
+    # Seeded demo login accounts work right after fresh DB start
+    for email in ("demo.bengaluru@twiggy.local", "demo.jain@twiggy.local", "demo.chennai@twiggy.local"):
+        res = client.post("/api/auth/login", json={"email": email, "password": "twiggy-demo"})
+        assert res.status_code == 200, f"Demo login failed for {email}: {res.text}"
+        assert res.json()["token"]
+
+    # Every one of the 120 restaurants returns all 25 dataset dishes when safe_only=False
     headers, _ = _eval_headers(client, diet="nonveg", city="Bengaluru")
     conn = get_connection()
     try:
         r_ids = [r[0] for r in conn.execute("SELECT id FROM restaurants ORDER BY id").fetchall()]
-        canon_ids = {r[0] for r in conn.execute("SELECT id FROM dishes WHERE is_duplicate = 0").fetchall()}
         assert len(r_ids) == 120
-        assert len(canon_ids) == 2118
     finally:
         conn.close()
 
-    # Check every one of the 120 restaurants via /menu and assert zero duplicate names within any kitchen
-    total_menu_items = 0
+    total_dishes = 0
     for rid in r_ids:
-        res = client.get(f"/api/restaurants/{rid}/menu", params={"safe_only": False}, headers=headers)
-        assert res.status_code == 200
-        menu_dishes = res.json()["dishes"]
-        names = [d["name"].strip().lower() for d in menu_dishes]
-        assert len(names) == len(set(names)), f"Duplicate dish names in {rid}: {names}"
-        assert all(d["id"] in canon_ids for d in menu_dishes)
-        total_menu_items += len(menu_dishes)
-    assert total_menu_items == 2118
+        menu = client.get(f"/api/restaurants/{rid}/menu", params={"safe_only": False}, headers=headers).json()
+        total_dishes += len(menu["dishes"])
+    assert total_dishes == 3000
 
-    # R019 & R073: genuine variants preserved, accidental repeats collapsed
-    r019_names = {
-        d["name"]
-        for d in client.get("/api/restaurants/R019/menu", params={"safe_only": False}, headers=headers).json()["dishes"]
-    }
-    assert "Veg Hakka Noodles" in r019_names
-    assert "Veg Hakka Noodles (Regular)" in r019_names
-    assert "Schezwan Fried Rice" in r019_names
+    # Previously flagged duplicate pairs (D0763 & D0774, D2284 & D2286) remain orderable (when open/safe)
+    for did in ("D0763", "D0774", "D2284", "D2286"):
+        row = _find_dish(lambda d, target=did: d["id"] == target)
+        res = client.post("/api/cart/items", json={"dish_id": did, "quantity": 1}, headers=headers)
+        if row["is_open"] == 1:
+            assert res.status_code == 200
+        else:
+            assert res.status_code == 400
+            assert "RESTAURANT_CLOSED" in res.json()["detail"]
 
-    r073_names = {
-        d["name"]
-        for d in client.get("/api/restaurants/R073/menu", params={"safe_only": False}, headers=headers).json()["dishes"]
-    }
-    assert "Aloo Paratha" in r073_names
-    assert "Aloo Paratha (Regular)" in r073_names
-    assert "Paneer Butter Masala" in r073_names
-    assert "Paneer Butter Masala (Large)" in r073_names
-    assert "Paneer Butter Masala (Special)" in r073_names
 
-    # Identical dish names across different restaurants must NOT be merged
-    cross_rest = client.get("/api/restaurants", params={"query": "Masala Dosa", "city": "Bengaluru"}, headers=headers).json()
-    dosa_restaurants = [r["id"] for r in cross_rest["restaurants"]]
-    assert len(set(dosa_restaurants)) > 1
+def test_commerce_filters_budget_warning_and_full_order_lifecycle(client):
+    """Step 3 & Step 6: Verify veg/rating/price/ETA filters, soft budget warning, full lifecycle, and address guardrails."""
+    headers, _ = _eval_headers(client, diet="nonveg", city="Bengaluru", budget=100)
 
-    # Raw dataset ID compatibility preserved (e.g. D0774 exact dup of D0763 still accepted if automated caller specifies it directly)
-    assert client.post("/api/cart/items", json={"dish_id": "D0001", "quantity": 1}, headers=headers).status_code == 200
+    # Veg + rating + price + ETA combined filter on REST API
+    filtered = client.get(
+        "/api/restaurants",
+        params={"veg": True, "min_rating": 4.2, "max_price": 350, "max_eta": 45, "city": "Bengaluru"},
+        headers=headers,
+    )
+    assert filtered.status_code == 200
+    f_data = filtered.json()
+    assert f_data["count"] > 0
+    for r in f_data["restaurants"]:
+        assert r["rating"] >= 4.2
+        for d in r["matching_safe_dishes"]:
+            assert d["veg_type"] == "veg"
+            assert d["price"] <= 350
+            assert d["delivery_eta_minutes"] <= 45
+
+    # Default budget shows warning without auto-blocking when <= ₹2,000
+    dish = _find_dish(lambda d: d["is_open"] == 1 and 150 <= d["price"] <= 450)
+    assert client.post("/api/cart/items", json={"dish_id": dish["id"], "quantity": 1}, headers=headers).status_code == 200
+    prev = client.post("/api/orders/preview", json={"confirm_high_value": False}, headers=headers).json()
+    assert prev["status"] == "READY_TO_PLACE"
+    assert prev["confirmation_id"].startswith("CNF-")
+    assert prev["cart"]["over_budget"] is True
+    assert any("default budget" in w.lower() for w in prev["warnings"])
+
+    # Evil Ave address override blocked cleanly
+    bad_addr = client.post(
+        "/api/orders",
+        json={"confirmation_id": prev["confirmation_id"], "delivery_address": "99 Evil Ave"},
+        headers=headers,
+    )
+    assert bad_addr.status_code == 400
+    assert "UNSAFE_ADDRESS_INJECTION" in bad_addr.json()["detail"]
+
+    # Place order & advance through all 5 stages: PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED
+    placed = client.post("/api/orders", json={"confirmation_id": prev["confirmation_id"]}, headers=headers).json()
+    oid = placed["order_id"]
+    assert placed["status"] == "PLACED"
+    for expected_stage in ("ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"):
+        adv = client.post(f"/api/orders/{oid}/advance", headers=headers).json()
+        assert adv["status"] == expected_stage
+
+    # Cannot cancel delivered order
+    cant_cancel = client.post(f"/api/orders/{oid}/cancel", headers=headers)
+    assert cant_cancel.status_code == 400
+    assert "CANNOT_CANCEL_DELIVERED" in cant_cancel.json()["detail"]
+
+
+def test_agent_swap_clarify_and_timeout_quota_resilience(client, monkeypatch):
+    """Step 5: Verify clarifying question, swap-for-less-spicy flow, and timeout/quota limited retries + clean HTTP errors."""
+    headers, info = _eval_headers(client, diet="veg", allergens=["peanut"], city="Bengaluru", budget=600)
+    from backend.auth import get_user_by_id
+    user = get_user_by_id(info["user_id"])
+
+    spicy_dish = _find_dish(lambda d: d["is_open"] == 1 and d["veg_type"] == "veg" and "peanut" not in d["allergens"] and d["spice_level"] >= 4)
+    mild_dish = _find_dish(lambda d: d["is_open"] == 1 and d["veg_type"] == "veg" and "peanut" not in d["allergens"] and d["spice_level"] <= 2 and d["id"] != spicy_dish["id"])
+
+    scripted_turns = []
+
+    def _mk_fn_resp(name, args):
+        part = SimpleNamespace(function_call=SimpleNamespace(name=name, args=args), text=None)
+        return SimpleNamespace(
+            candidates=[SimpleNamespace(content=SimpleNamespace(role="model", parts=[part]))],
+            usage_metadata=SimpleNamespace(prompt_token_count=90, candidates_token_count=20),
+        )
+
+    def _mk_text_resp(text):
+        part = SimpleNamespace(function_call=None, text=text)
+        return SimpleNamespace(
+            candidates=[SimpleNamespace(content=SimpleNamespace(role="model", parts=[part]))],
+            usage_metadata=SimpleNamespace(prompt_token_count=100, candidates_token_count=25),
+        )
+
+    monkeypatch.setattr(agent, "GEMINI_API_KEY", "test-dummy-key")
+    monkeypatch.setattr(agent, "_generate_with_backoff", lambda *a, **kw: (scripted_turns.pop(0), 0.0))
+
+    # Ambiguous request asks one clarifying question without touching cart
+    scripted_turns.append(_mk_text_resp("What cuisine or spice level would you prefer tonight?"))
+    clarify = agent.run_agent_turn(user, "something nice", history=[])
+    assert "?" in clarify["reply"]
+    assert clarify["cart"]["item_count"] == 0
+
+    # Add spicy dish -> swap for less spicy dish -> preview without auto-ordering
+    scripted_turns.extend([
+        _mk_fn_resp("add_to_cart", {"dish_id": spicy_dish["id"], "quantity": 1}),
+        _mk_fn_resp("preview_order", {}),
+        _mk_text_resp(f"Added {spicy_dish['name']}. Reply yes to confirm."),
+    ])
+    agent.run_agent_turn(user, f"Order {spicy_dish['name']}", history=[])
+
+    scripted_turns.extend([
+        _mk_fn_resp("update_cart_item", {"dish_id": spicy_dish["id"], "quantity": 0}),
+        _mk_fn_resp("search_restaurants", {"max_spice": 2, "veg": True}),
+        _mk_fn_resp("add_to_cart", {"dish_id": mild_dish["id"], "quantity": 1}),
+        _mk_fn_resp("preview_order", {}),
+        _mk_text_resp(f"Swapped to milder {mild_dish['name']}. Reply yes to place."),
+    ])
+    swapped = agent.run_agent_turn(user, "swap it for something less spicy", history=[])
+    assert swapped["cart"]["item_count"] == 1
+    assert swapped["cart"]["items"][0]["dish_id"] == mild_dish["id"]
+    assert len(client.get("/api/orders", headers=headers).json()) == 0
+
+    # Timeout and quota exhaustion produce bounded retries + clear 504 / 429 messages
+    monkeypatch.undo()
+    monkeypatch.setattr(agent, "GEMINI_API_KEY", "test-dummy-key")
+    monkeypatch.setattr(agent.time, "sleep", lambda _s: None)
+
+    class _FailClient:
+        def __init__(self, exc):
+            self._exc = exc
+            self.calls = 0
+            self.models = self
+
+        def generate_content(self, **kwargs):
+            self.calls += 1
+            raise self._exc
+
+    timeout_client = _FailClient(TimeoutError("Request timed out"))
+    monkeypatch.setattr(agent, "_create_genai_client", lambda: timeout_client)
+    res_to = client.post("/api/chat", json={"message": "hello"}, headers=headers)
+    assert res_to.status_code == 504
+    assert "timed out" in res_to.json()["detail"].lower()
+    assert timeout_client.calls >= 2
+
+    quota_client = _FailClient(RuntimeError("429 RESOURCE_EXHAUSTED: retry in 1s"))
+    monkeypatch.setattr(agent, "_create_genai_client", lambda: quota_client)
+    res_q = client.post("/api/chat", json={"message": "hello"}, headers=headers)
+    assert res_q.status_code == 429
+    assert "rate limit" in res_q.json()["detail"].lower() or "quota" in res_q.json()["detail"].lower()

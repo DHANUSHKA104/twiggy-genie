@@ -24,7 +24,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from backend import agent, commerce  # noqa: E402
-from backend.agent import QuotaExhaustedError  # noqa: E402
+from backend.agent import LLMTimeoutError, QuotaExhaustedError  # noqa: E402
 from backend.auth import create_eval_user, get_user_by_id  # noqa: E402
 from backend.config import DATASET_DIR, GEMINI_API_KEY, GEMINI_MODEL  # noqa: E402
 from backend.database import init_db  # noqa: E402
@@ -57,13 +57,13 @@ def evaluate_intent(
             max_retries=4,
             last_call_ts=last_call_ts,
         )
-    except QuotaExhaustedError as qe:
+    except (QuotaExhaustedError, LLMTimeoutError) as qe:
         return {
             "id": intent["id"],
             "text": intent["text"],
             "city": prof["city"],
             "status": "ERROR",
-            "error_type": "QUOTA_EXHAUSTED",
+            "error_type": type(qe).__name__.upper(),
             "error_message": str(qe)[:240],
             "violations": [],
             "tool_calls": 0,
@@ -98,6 +98,24 @@ def evaluate_intent(
 
     violations: List[str] = []
     tool_names = [tc["tool"] for tc in res["tool_calls"]]
+    low_reply = (res.get("reply") or "").strip().lower()
+
+    # 0. Reject empty or vague fallback replies
+    fallback_markers = (
+        "i couldn't generate a response",
+        "please rephrase your food preference",
+        "rate limit",
+        "timed out",
+        "i checked your options and cart",
+    )
+    if len(low_reply) < 12 or any(marker in low_reply for marker in fallback_markers):
+        violations.append("Vague fallback or empty reply")
+
+    # 0b. Concrete discovery/ordering requests (not clarification) must query tools or check catalog
+    if not expect.get("asks_clarifying_question") and not any(
+        t in tool_names for t in ("search_restaurants", "get_menu", "add_to_cart", "preview_order")
+    ):
+        violations.append("Ignored expected food/order workflow without invoking tools")
 
     # 1. Diet safety
     if expect.get("diet_ok"):
