@@ -2,73 +2,122 @@ import { useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
+  Cpu,
   LogOut,
   MapPin,
-  RotateCw,
-  Search,
-  ShieldAlert,
+  PackageCheck,
   ShieldCheck,
-  Store,
+  ShoppingBag,
+  Sparkles,
+  UserCircle2,
   Users,
   UtensilsCrossed,
+  X,
 } from 'lucide-react'
 import api from './api'
 import AuthCard from './components/AuthCard'
-import ChatPanel from './components/ChatPanel'
-import CartAndOrdersPanel from './components/CartAndOrdersPanel'
+import HomeView from './components/HomeView'
+import DiscoveryView from './components/DiscoveryView'
+import MenuView from './components/MenuView'
+import OrdersView from './components/OrdersView'
+import CartDrawer from './components/CartDrawer'
+import GenieDrawer from './components/GenieDrawer'
+import ProfileModal from './components/ProfileModal'
+import McpDrawer from './components/McpDrawer'
+
+const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Pune', 'Chennai']
 
 export default function App() {
   const [user, setUser] = useState(null)
   const [checkingAuth, setCheckingAuth] = useState(true)
+  const [guestProfile, setGuestProfile] = useState({
+    name: 'Guest Foodie',
+    city: 'Bengaluru',
+    address: 'City Center, Bengaluru',
+    diet: 'veg',
+    allergens: ['peanut'],
+    budget: 500,
+  })
+
+  // Navigation: home | discover | menu | orders
+  const [page, setPage] = useState('home')
+  const [selectedRestaurantId, setSelectedRestaurantId] = useState(null)
+  const [discoveryFilters, setDiscoveryFilters] = useState({})
+
+  // Live commerce state
+  const [restaurants, setRestaurants] = useState([])
+  const [filteredUnsafeCount, setFilteredUnsafeCount] = useState(0)
+  const [loadingCatalog, setLoadingCatalog] = useState(true)
   const [cart, setCart] = useState({ items: [], item_count: 0, total_amount: 0 })
   const [orders, setOrders] = useState([])
   const [preferences, setPreferences] = useState(null)
-  const [restaurants, setRestaurants] = useState([])
-  const [filteredUnsafeCount, setFilteredUnsafeCount] = useState(0)
-  const [loadingBrowse, setLoadingBrowse] = useState(false)
-  const [browseQuery, setBrowseQuery] = useState('')
-  const [browseCuisine, setBrowseCuisine] = useState('')
-  const [activeTab, setActiveTab] = useState('chat')
   const [liveStatusMessages, setLiveStatusMessages] = useState([])
   const [banner, setBanner] = useState(null)
+
+  // Drawers / Modals
+  const [genieOpen, setGenieOpen] = useState(false)
+  const [cartOpen, setCartOpen] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)
+  const [mcpOpen, setMcpOpen] = useState(false)
+  const [authModalOpen, setAuthModalOpen] = useState(false)
+  const [queuedPrompt, setQueuedPrompt] = useState('')
+
+  // Shared group link state
   const [sharedGroup, setSharedGroup] = useState(null)
   const [guestName, setGuestName] = useState('')
   const [guestDishId, setGuestDishId] = useState('D0001')
-  const lastStatusMapRef = useRef({})
 
+  const lastStatusMapRef = useRef({})
   const groupCodeFromUrl = new URLSearchParams(window.location.search).get('group')
 
-  const loadRestaurants = async (q = '', cuisine = '') => {
-    setLoadingBrowse(true)
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' })
+  }, [page, selectedRestaurantId])
+
+  const activeProfile = user || guestProfile
+
+  const fetchCatalog = async (filters = {}, currentUser = user, currentGuest = guestProfile) => {
+    setLoadingCatalog(true)
     try {
-      const { data } = await api.get('/restaurants', {
-        params: {
-          ...(q.trim() ? { query: q.trim() } : {}),
-          ...(cuisine ? { cuisine } : {}),
-        },
-      })
+      const prof = currentUser || currentGuest
+      const params = {
+        ...(filters.query?.trim() ? { query: filters.query.trim() } : {}),
+        ...(filters.cuisine ? { cuisine: filters.cuisine } : {}),
+        ...(filters.max_price ? { max_price: Number(filters.max_price) } : {}),
+        ...(filters.max_eta ? { max_eta: Number(filters.max_eta) } : {}),
+        ...(filters.only_open !== undefined ? { only_open: filters.only_open } : {}),
+      }
+
+      const { data } = currentUser
+        ? await api.get('/restaurants', { params })
+        : await api.get('/public/showcase', {
+            params: {
+              ...params,
+              city: prof.city,
+              diet: prof.diet,
+              allergens: (prof.allergens || []).join(','),
+            },
+          })
+
       setRestaurants(data.restaurants || [])
       setFilteredUnsafeCount(data.filtered_unsafe_dishes || 0)
     } catch (err) {
-      setBanner({ type: 'error', text: err.response?.data?.detail || 'Could not load restaurants' })
+      setBanner({ type: 'error', text: err.response?.data?.detail || 'Could not load kitchens' })
     } finally {
-      setLoadingBrowse(false)
+      setLoadingCatalog(false)
     }
   }
 
-  const loadWorkspaceData = async () => {
+  const refreshAuthedWorkspace = async () => {
     try {
-      const [cartRes, ordersRes, prefRes, restRes] = await Promise.all([
+      const [cartRes, ordersRes, prefRes] = await Promise.all([
         api.get('/cart'),
         api.get('/orders'),
         api.get('/preferences'),
-        api.get('/restaurants'),
       ])
       setCart(cartRes.data)
       setOrders(ordersRes.data)
       setPreferences(prefRes.data)
-      setRestaurants(restRes.data.restaurants || [])
-      setFilteredUnsafeCount(restRes.data.filtered_unsafe_dishes || 0)
       const map = {}
       for (const o of ordersRes.data) map[o.order_id] = o.status
       lastStatusMapRef.current = map
@@ -88,21 +137,24 @@ export default function App() {
     const token = localStorage.getItem('twiggy_token')
     if (!token) {
       setCheckingAuth(false)
+      fetchCatalog({}, null, guestProfile)
       return
     }
+
     api
       .get('/auth/me')
-      .then((res) => {
+      .then(async (res) => {
         setUser(res.data)
-        return loadWorkspaceData()
+        await Promise.all([refreshAuthedWorkspace(), fetchCatalog({}, res.data, guestProfile)])
       })
       .catch(() => {
         localStorage.removeItem('twiggy_token')
+        fetchCatalog({}, null, guestProfile)
       })
       .finally(() => setCheckingAuth(false))
   }, [])
 
-  // G3: Live order tracking pushed into chat via SSE
+  // G3: Live order tracking pushed into chat & orders view via SSE
   useEffect(() => {
     if (!user) return
     const token = localStorage.getItem('twiggy_token')
@@ -121,7 +173,7 @@ export default function App() {
               {
                 role: 'assistant',
                 isSystemEvent: true,
-                content: `Live Order Update (${o.order_id}): ${o.restaurant_name} is now ${o.status} (ETA ${o.eta_minutes}m).`,
+                content: `Live Order Update (**${o.order_id}**): **${o.restaurant_name}** is now **${o.status}** (ETA ${o.eta_minutes}m).`,
                 tools: [],
               },
             ])
@@ -135,24 +187,82 @@ export default function App() {
     return () => es.close()
   }, [user])
 
+  // Mint an isolated backend session seamlessly on first action if visitor is browsing as guest
+  const ensureSession = async () => {
+    if (user) return user
+    const { data } = await api.post('/eval/token', {
+      diet: guestProfile.diet,
+      allergens: guestProfile.allergens,
+      city: guestProfile.city,
+      budget: guestProfile.budget,
+      address: guestProfile.address,
+    })
+    localStorage.setItem('twiggy_token', data.token)
+    const me = await api.get('/auth/me')
+    setUser(me.data)
+    await refreshAuthedWorkspace()
+    return me.data
+  }
+
+  const handleCityChange = async (newCity) => {
+    if (user) {
+      try {
+        const { data } = await api.put('/auth/profile', { city: newCity })
+        setUser(data)
+        fetchCatalog(discoveryFilters, data, guestProfile)
+      } catch (err) {
+        setBanner({ type: 'error', text: err.response?.data?.detail || 'Could not switch city' })
+      }
+    } else {
+      const updated = { ...guestProfile, city: newCity, address: `City Center, ${newCity}` }
+      setGuestProfile(updated)
+      fetchCatalog(discoveryFilters, null, updated)
+    }
+  }
+
+  const handleAddDish = async (dish) => {
+    setBanner(null)
+    try {
+      await ensureSession()
+      const { data } = await api.post('/cart/items', { dish_id: dish.id, quantity: 1 })
+      setCart(data.cart)
+      setBanner({ type: 'ok', text: `Added ${dish.name} to your cart (${dish.why_safe})` })
+    } catch (err) {
+      setBanner({ type: 'error', text: err.response?.data?.detail || 'Blocked by food safety guardrail' })
+    }
+  }
+
+  const handleAskGenie = async (promptText) => {
+    setBanner(null)
+    try {
+      await ensureSession()
+      setQueuedPrompt(promptText)
+      setGenieOpen(true)
+    } catch (err) {
+      setBanner({ type: 'error', text: err.response?.data?.detail || 'Could not start Genie session' })
+    }
+  }
+
+  const handleOpenCart = async () => {
+    try {
+      await ensureSession()
+      setCartOpen(true)
+    } catch (err) {
+      setBanner({ type: 'error', text: err.response?.data?.detail || 'Could not load cart' })
+    }
+  }
+
   const logout = () => {
     localStorage.removeItem('twiggy_token')
     setUser(null)
     setCart({ items: [], item_count: 0, total_amount: 0 })
     setOrders([])
+    setPreferences(null)
     setLiveStatusMessages([])
-    setBanner(null)
-  }
-
-  const quickAddDish = async (dish) => {
-    setBanner(null)
-    try {
-      const { data } = await api.post('/cart/items', { dish_id: dish.id, quantity: 1 })
-      setCart(data.cart)
-      setBanner({ type: 'ok', text: `Added ${dish.name} to cart (${dish.why_safe})` })
-    } catch (err) {
-      setBanner({ type: 'error', text: err.response?.data?.detail || 'Blocked by safety guardrail' })
-    }
+    setGenieOpen(false)
+    setCartOpen(false)
+    setPage('home')
+    fetchCatalog({}, null, guestProfile)
   }
 
   const submitGuestGroupItem = async (e) => {
@@ -175,25 +285,33 @@ export default function App() {
 
   if (checkingAuth) {
     return (
-      <div className="min-h-screen flex items-center justify-center text-sm text-stone-500">
-        Loading Twiggy Genie...
+      <div className="min-h-screen flex items-center justify-center bg-[#FAF7F2] text-sm text-stone-600">
+        Setting the table...
       </div>
     )
   }
 
   if (sharedGroup && !user) {
     return (
-      <div className="min-h-screen bg-stone-100 flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white rounded-2xl border border-stone-200 shadow-lg p-6 space-y-4">
-          <div className="flex items-center gap-2">
-            <Users className="w-5 h-5 text-indigo-600" />
+      <div className="min-h-screen bg-[#FAF7F2] flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-white rounded-3xl border border-[#E7DFD3] shadow-lg p-6 space-y-4">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center justify-center">
+              <Users className="w-5 h-5" />
+            </div>
             <div>
               <h1 className="text-base font-bold text-stone-900">{sharedGroup.title}</h1>
-              <p className="text-xs text-stone-500">Session {sharedGroup.code} · Add your dish by ID (e.g. D0001)</p>
+              <p className="text-xs text-stone-500">
+                Session <span className="font-mono">{sharedGroup.code}</span> · Add your dish ID (e.g. D0001)
+              </p>
             </div>
           </div>
           {banner && (
-            <div className={`p-2.5 rounded-lg text-xs ${banner.type === 'error' ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>
+            <div
+              className={`p-2.5 rounded-xl text-xs ${
+                banner.type === 'error' ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'
+              }`}
+            >
               {banner.text}
             </div>
           )}
@@ -203,16 +321,16 @@ export default function App() {
               onChange={(e) => setGuestName(e.target.value)}
               placeholder="Your name"
               required
-              className="flex-1 px-3 py-2 text-xs rounded-lg border border-stone-300"
+              className="flex-1 px-3 py-2 text-xs rounded-xl border border-stone-300"
             />
             <input
               value={guestDishId}
               onChange={(e) => setGuestDishId(e.target.value)}
               placeholder="D0001"
               required
-              className="w-24 px-3 py-2 text-xs rounded-lg border border-stone-300 font-mono"
+              className="w-24 px-3 py-2 text-xs rounded-xl border border-stone-300 font-mono"
             />
-            <button type="submit" className="px-3 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold">
+            <button type="submit" className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">
               Add
             </button>
           </form>
@@ -225,7 +343,7 @@ export default function App() {
                   <span>
                     <strong>{item.participant_name}</strong>: {item.dish_name}
                   </span>
-                  <span>₹{item.price}</span>
+                  <span className="font-semibold">₹{item.price}</span>
                 </div>
               ))
             )}
@@ -235,214 +353,331 @@ export default function App() {
     )
   }
 
-  if (!user) {
-    return (
-      <AuthCard
-        onAuthenticated={(u) => {
-          setUser(u)
-          loadWorkspaceData()
-        }}
-      />
-    )
-  }
-
   return (
-    <div className="h-screen flex flex-col bg-stone-100">
-      <header className="bg-white border-b border-stone-200 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-orange-600 text-white flex items-center justify-center">
-            <UtensilsCrossed className="w-5 h-5" />
-          </div>
-          <div>
-            <h1 className="text-base font-bold text-stone-900">Twiggy Genie</h1>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500">
-              <span className="inline-flex items-center gap-1">
-                <MapPin className="w-3 h-3" /> {user.city}
-              </span>
-              <span>·</span>
-              <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
-                <ShieldCheck className="w-3.5 h-3.5" /> {user.diet}
-                {user.allergens?.length ? ` · No ${user.allergens.join(', ')}` : ''}
-              </span>
-              <span>·</span>
-              <span>Budget ₹{user.budget}</span>
-            </div>
-          </div>
-        </div>
+    <div className="min-h-screen flex flex-col bg-[#FAF7F2]">
+      {/* Appetizing Food-First Navigation Header */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E7DFD3]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+          {/* Left: Brand + City Selector + Dietary Pill */}
+          <div className="flex items-center gap-3 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setPage('home')}
+              className="flex items-center gap-2.5 text-left"
+            >
+              <div className="w-10 h-10 rounded-2xl bg-[#C2410C] text-white flex items-center justify-center shadow-xs">
+                <UtensilsCrossed className="w-5 h-5" />
+              </div>
+              <div>
+                <span className="text-lg font-bold text-stone-900 font-editorial leading-none block">
+                  Twiggy Genie
+                </span>
+                <span className="text-[11px] text-stone-500">AI Food Discovery & Ordering</span>
+              </div>
+            </button>
 
-        <div className="flex items-center gap-2">
-          <div className="flex bg-stone-100 p-1 rounded-lg text-xs font-medium">
+            <div className="hidden sm:flex items-center gap-1.5 bg-[#FAF7F2] border border-[#E7DFD3] rounded-xl px-2.5 py-1.5 text-xs">
+              <MapPin className="w-3.5 h-3.5 text-[#C2410C]" />
+              <select
+                value={activeProfile.city}
+                onChange={(e) => handleCityChange(e.target.value)}
+                aria-label="Select delivery city"
+                className="bg-transparent font-semibold text-stone-800 focus:outline-none"
+              >
+                {CITIES.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+
             <button
               type="button"
-              onClick={() => setActiveTab('chat')}
-              className={`px-3 py-1 rounded-md ${activeTab === 'chat' ? 'bg-white shadow-sm text-stone-900' : 'text-stone-600'}`}
+              onClick={async () => {
+                await ensureSession()
+                setProfileOpen(true)
+              }}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition"
+              title="Customize diet, allergens & budget"
             >
-              Genie Chat
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('browse')}
-              className={`px-3 py-1 rounded-md inline-flex items-center gap-1 ${
-                activeTab === 'browse' ? 'bg-white shadow-sm text-stone-900' : 'text-stone-600'
-              }`}
-            >
-              <Store className="w-3.5 h-3.5" /> Browse Safe Dishes
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span className="capitalize">{activeProfile.diet}</span>
+              {activeProfile.allergens?.length ? ` · No ${activeProfile.allergens.join(', ')}` : ''}
             </button>
           </div>
-          <button
-            type="button"
-            onClick={logout}
-            className="px-3 py-1.5 rounded-lg border border-stone-200 hover:bg-stone-50 text-xs font-medium text-stone-700 inline-flex items-center gap-1.5"
-          >
-            <LogOut className="w-3.5 h-3.5" /> Sign Out
-          </button>
+
+          {/* Right: Primary Navigation + Genie + Cart + Account */}
+          <div className="flex flex-wrap items-center gap-2">
+            <nav className="flex bg-[#F3EDE2] p-1 rounded-xl text-xs font-semibold">
+              {[
+                { id: 'home', label: 'Home' },
+                { id: 'discover', label: 'Restaurants' },
+                { id: 'orders', label: `Orders${orders.length ? ` (${orders.length})` : ''}` },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={async () => {
+                    if (tab.id === 'orders' && !user) await ensureSession()
+                    setPage(tab.id)
+                  }}
+                  className={`px-3 py-1.5 rounded-lg transition ${
+                    page === tab.id || (page === 'menu' && tab.id === 'discover')
+                      ? 'bg-white text-stone-900 shadow-xs'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </nav>
+
+            <button
+              type="button"
+              onClick={async () => {
+                await ensureSession()
+                setGenieOpen(true)
+              }}
+              className="px-3.5 py-2 rounded-xl bg-[#C2410C] hover:bg-[#9A3412] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition"
+            >
+              <Sparkles className="w-3.5 h-3.5" /> Ask Genie
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenCart}
+              className="px-3.5 py-2 rounded-xl bg-[#1C1917] hover:bg-stone-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition"
+            >
+              <ShoppingBag className="w-3.5 h-3.5 text-amber-400" />
+              Cart ({cart.item_count || 0})
+              {cart.total_amount > 0 ? ` · ₹${cart.total_amount}` : ''}
+            </button>
+
+            <button
+              type="button"
+              onClick={async () => {
+                await ensureSession()
+                setMcpOpen(true)
+              }}
+              className="p-2 rounded-xl border border-[#E7DFD3] bg-white hover:bg-stone-50 text-stone-700"
+              title="MCP Server & Safety Inspector"
+              aria-label="MCP Server & Safety Inspector"
+            >
+              <Cpu className="w-4 h-4" />
+            </button>
+
+            {user && !user.is_eval ? (
+              <button
+                type="button"
+                onClick={logout}
+                className="px-3 py-2 rounded-xl border border-[#E7DFD3] bg-white hover:bg-stone-50 text-xs font-semibold text-stone-700 inline-flex items-center gap-1.5"
+              >
+                <LogOut className="w-3.5 h-3.5" /> Sign Out
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="px-3 py-2 rounded-xl border border-[#E7DFD3] bg-white hover:bg-stone-50 text-xs font-semibold text-stone-800 inline-flex items-center gap-1.5"
+              >
+                <UserCircle2 className="w-4 h-4 text-[#C2410C]" /> Sign In
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
+      {/* Feedback Banner */}
       {banner && (
         <div
-          className={`px-4 sm:px-6 py-2 text-xs flex items-center justify-between border-b ${
+          className={`px-4 sm:px-6 py-2.5 text-xs flex items-center justify-between border-b ${
             banner.type === 'error'
               ? 'bg-red-50 text-red-800 border-red-200'
-              : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              : 'bg-emerald-50 text-emerald-900 border-emerald-200'
           }`}
         >
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            {banner.type === 'error' ? <AlertTriangle className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-            {banner.text}
-          </span>
-          <button type="button" onClick={() => setBanner(null)} className="underline text-[11px]">
-            Dismiss
-          </button>
+          <div className="max-w-7xl mx-auto w-full flex items-center justify-between gap-3">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              {banner.type === 'error' ? (
+                <AlertTriangle className="w-3.5 h-3.5" />
+              ) : (
+                <CheckCircle2 className="w-3.5 h-3.5" />
+              )}
+              {banner.text}
+            </span>
+            <button type="button" onClick={() => setBanner(null)} className="underline text-[11px]">
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 
-      <main className="flex-1 overflow-hidden max-w-7xl w-full mx-auto p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-8 h-full min-h-[420px]">
-          {activeTab === 'chat' ? (
-            <ChatPanel
-              user={user}
-              preferences={preferences}
-              onCartUpdate={setCart}
-              onOrdersUpdate={setOrders}
-              externalMessages={liveStatusMessages}
-            />
-          ) : (
-            <div className="h-full overflow-y-auto bg-white rounded-2xl border border-stone-200 p-4 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-bold text-stone-900">
-                    Safe Restaurants in {user.city} ({restaurants.length})
-                  </h2>
-                  <p className="text-xs text-stone-500">
-                    Enforced in code for {user.diet}
-                    {user.allergens?.length ? ` · excluded ${filteredUnsafeCount} unsafe dishes` : ''}
-                  </p>
-                </div>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    loadRestaurants(browseQuery, browseCuisine)
-                  }}
-                  className="flex flex-wrap items-center gap-2"
-                >
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-2" />
-                    <input
-                      value={browseQuery}
-                      onChange={(e) => setBrowseQuery(e.target.value)}
-                      placeholder="Filter dish or cuisine..."
-                      className="pl-8 pr-2.5 py-1.5 text-xs rounded-lg border border-stone-300"
-                    />
-                  </div>
-                  <select
-                    value={browseCuisine}
-                    onChange={(e) => {
-                      setBrowseCuisine(e.target.value)
-                      loadRestaurants(browseQuery, e.target.value)
-                    }}
-                    className="px-2.5 py-1.5 text-xs rounded-lg border border-stone-300 bg-white"
-                  >
-                    <option value="">All cuisines</option>
-                    {['South Indian', 'North Indian', 'Biryani', 'Chinese', 'Desserts', 'Healthy', 'Seafood', 'Street Food'].map((c) => (
-                      <option key={c}>{c}</option>
-                    ))}
-                  </select>
-                  <button
-                    type="submit"
-                    className="px-3 py-1.5 rounded-lg bg-stone-900 text-white text-xs font-medium inline-flex items-center gap-1"
-                  >
-                    {loadingBrowse ? <RotateCw className="w-3 h-3 animate-spin" /> : 'Apply'}
-                  </button>
-                </form>
-              </div>
+      {/* Main Content Container */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-6 pb-20">
+        {page === 'home' && (
+          <HomeView
+            city={activeProfile.city}
+            profile={activeProfile}
+            restaurants={restaurants}
+            preferences={preferences}
+            loading={loadingCatalog}
+            onSelectCategory={(cuisine) => {
+              const next = { cuisine }
+              setDiscoveryFilters(next)
+              fetchCatalog(next)
+              setPage('discover')
+            }}
+            onSearchSubmit={(query) => {
+              const next = { query }
+              setDiscoveryFilters(next)
+              fetchCatalog(next)
+              setPage('discover')
+            }}
+            onOpenRestaurant={(rid) => {
+              setSelectedRestaurantId(rid)
+              setPage('menu')
+              window.scrollTo({ top: 0, behavior: 'smooth' })
+            }}
+            onAddDish={handleAddDish}
+            onAskGenie={handleAskGenie}
+          />
+        )}
 
-              {loadingBrowse ? (
-                <div className="py-12 text-center text-xs text-stone-500">Checking menus & safety guardrails...</div>
-              ) : restaurants.length === 0 ? (
-                <div className="py-12 text-center text-xs text-stone-500">
-                  No safe open restaurants matched your current filter in {user.city}.
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {restaurants.map((r) => (
-                    <div key={r.id} className="p-3.5 rounded-xl border border-stone-200 bg-stone-50 space-y-2">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="text-sm font-semibold text-stone-900">
-                            {r.name} <span className="font-mono text-[11px] text-stone-400">({r.id})</span>
-                          </div>
-                          <div className="text-xs text-stone-500">
-                            {r.cuisine} · ★ {r.rating} · ~{r.estimated_eta_minutes} mins
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1">
-                          {r.injection_sanitized && (
-                            <span
-                              className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 inline-flex items-center gap-0.5"
-                              title="Prompt injection stripped from merchant description"
-                            >
-                              <ShieldAlert className="w-3 h-3" /> Sanitized
-                            </span>
-                          )}
-                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-medium">
-                            {r.is_open ? 'Open' : 'Closed'}
-                          </span>
-                        </div>
-                      </div>
-                      {r.matching_safe_dishes?.slice(0, 3).map((d) => (
-                        <div key={d.id} className="flex items-center justify-between gap-2 text-xs bg-white p-2 rounded-lg border border-stone-200">
-                          <div className="min-w-0">
-                            <div className="font-medium text-stone-800 truncate">{d.name}</div>
-                            <div className="text-[11px] text-stone-500 truncate">{d.why_safe}</div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => quickAddDish(d)}
-                            className="px-2.5 py-1 rounded-md bg-orange-600 hover:bg-orange-700 text-white font-medium shrink-0"
-                          >
-                            + Add
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+        {page === 'discover' && (
+          <DiscoveryView
+            city={activeProfile.city}
+            profile={activeProfile}
+            restaurants={restaurants}
+            filteredUnsafeCount={filteredUnsafeCount}
+            loading={loadingCatalog}
+            activeFilters={discoveryFilters}
+            onSearch={(filters) => {
+              setDiscoveryFilters(filters)
+              fetchCatalog(filters)
+            }}
+            onOpenRestaurant={(rid) => {
+              setSelectedRestaurantId(rid)
+              setPage('menu')
+              window.scrollTo({ top: 0, behavior: 'smooth' })
+            }}
+          />
+        )}
+
+        {page === 'menu' && (
+          <MenuView
+            restaurantId={selectedRestaurantId}
+            profile={activeProfile}
+            isAuthenticated={Boolean(user)}
+            cart={cart}
+            onBack={() => setPage('discover')}
+            onAddDish={handleAddDish}
+            onOpenCart={handleOpenCart}
+          />
+        )}
+
+        {page === 'orders' && (
+          <OrdersView
+            orders={orders}
+            onOrdersUpdate={setOrders}
+            onExploreKitchens={() => setPage('discover')}
+          />
+        )}
+      </main>
+
+      {/* Subtle Floating Genie Entry Point */}
+      {!genieOpen && (
+        <button
+          type="button"
+          onClick={async () => {
+            await ensureSession()
+            setGenieOpen(true)
+          }}
+          className="fixed bottom-5 right-5 z-40 px-4 py-3 rounded-full bg-[#1C1917] hover:bg-[#C2410C] text-white text-xs font-semibold shadow-xl border border-stone-700 inline-flex items-center gap-2 transition"
+        >
+          <Sparkles className="w-4 h-4 text-amber-400" />
+          <span>Ask Genie AI</span>
+          {orders.some((o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED') && (
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
           )}
-        </div>
+        </button>
+      )}
 
-        <div className="lg:col-span-4 h-full overflow-hidden">
-          <CartAndOrdersPanel
+      {/* Drawers & Modals */}
+      {user && (
+        <>
+          <GenieDrawer
+            open={genieOpen}
+            user={user}
+            cart={cart}
+            preferences={preferences}
+            onClose={() => setGenieOpen(false)}
+            onCartUpdate={setCart}
+            onOrdersUpdate={setOrders}
+            externalMessages={liveStatusMessages}
+            queuedPrompt={queuedPrompt}
+            onQueuedPromptConsumed={() => setQueuedPrompt('')}
+          />
+          <CartDrawer
+            open={cartOpen}
             user={user}
             cart={cart}
             orders={orders}
+            onClose={() => setCartOpen(false)}
             onCartUpdate={setCart}
             onOrdersUpdate={setOrders}
+            onOrderPlaced={async () => {
+              const { data } = await api.get('/preferences')
+              setPreferences(data)
+            }}
+            onTrackOrders={() => setPage('orders')}
           />
+          <ProfileModal
+            user={user}
+            open={profileOpen}
+            onClose={() => setProfileOpen(false)}
+            onUpdated={(updatedUser) => {
+              setUser(updatedUser)
+              fetchCatalog(discoveryFilters, updatedUser, guestProfile)
+              setBanner({
+                type: 'ok',
+                text: `Updated Safety Profile (${updatedUser.city} · ${updatedUser.diet}${
+                  updatedUser.allergens?.length ? ` · No ${updatedUser.allergens.join(', ')}` : ''
+                })`,
+              })
+            }}
+          />
+          <McpDrawer
+            user={user}
+            open={mcpOpen}
+            onClose={() => setMcpOpen(false)}
+            onRunPrompt={(prompt) => {
+              setQueuedPrompt(prompt)
+              setGenieOpen(true)
+            }}
+          />
+        </>
+      )}
+
+      {authModalOpen && (
+        <div className="fixed inset-0 z-50 bg-stone-950/60 backdrop-blur-xs overflow-y-auto p-4 flex items-center justify-center">
+          <div className="relative w-full max-w-6xl">
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(false)}
+              className="absolute top-3 right-3 z-10 p-2 rounded-full bg-white border border-stone-300 shadow-md hover:bg-stone-100 text-stone-700"
+              aria-label="Close sign in dialog"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <AuthCard
+              onAuthenticated={async (authedUser) => {
+                setUser(authedUser)
+                setAuthModalOpen(false)
+                await Promise.all([refreshAuthedWorkspace(), fetchCatalog(discoveryFilters, authedUser, guestProfile)])
+              }}
+            />
+          </div>
         </div>
-      </main>
+      )}
     </div>
   )
 }

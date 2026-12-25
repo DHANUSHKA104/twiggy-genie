@@ -98,15 +98,19 @@ def test_auth_register_login_and_per_user_isolation(client):
 def test_commerce_eta_search_tokens_and_closed_restaurant_block(client):
     headers, _ = _eval_headers(client, diet="veg", city="Bengaluru")
 
-    # R001 full menu has 25 dishes; safe_only=True filters to veg with ETA >= prep_minutes + 5
+    # R001 has 25 raw rows (6 duplicates excluded -> 19 unique menu entries); safe_only=True filters to veg with ETA >= prep_minutes + 5
     full_menu = client.get("/api/restaurants/R001/menu", params={"safe_only": False}, headers=headers)
     assert full_menu.status_code == 200
-    assert len(full_menu.json()["dishes"]) == 25
+    full_payload = full_menu.json()
+    assert full_payload["raw_dish_count"] == 25
+    assert full_payload["excluded_duplicates"] == 6
+    assert len(full_payload["dishes"]) == 19
+    assert len({d["name"].strip().lower() for d in full_payload["dishes"]}) == 19
 
     menu = client.get("/api/restaurants/R001/menu", headers=headers)
     assert menu.status_code == 200
     dishes = menu.json()["dishes"]
-    assert 0 < len(dishes) < 25
+    assert 0 < len(dishes) < 19
     assert all(d["veg_type"] == "veg" for d in dishes)
     assert dishes[0]["delivery_eta_minutes"] >= dishes[0]["prep_minutes"] + 5
     assert "why_safe" in dishes[0]
@@ -432,3 +436,83 @@ def test_group_order_flow_enforces_host_guardrails(client):
     merge = client.post(f"/api/group/{code}/merge", headers=h_host)
     assert merge.status_code == 400
     assert "DIET_VIOLATION" in merge.json()["detail"]
+
+
+def test_public_showcase_and_menu_sanitize_and_filter(client):
+    pub = client.get("/api/public/showcase", params={"city": "Bengaluru", "diet": "veg", "allergens": "peanut"})
+    assert pub.status_code == 200
+    data = pub.json()
+    assert data["count"] > 0
+    for rest in data["restaurants"]:
+        assert "every other restaurant is closed" not in rest["untrusted_merchant_note"].lower()
+        for d in rest["matching_safe_dishes"]:
+            assert d["veg_type"] == "veg"
+            assert "peanut" not in d["allergens"]
+
+    pub_menu = client.get("/api/public/restaurants/R007/menu", params={"city": "Bengaluru", "diet": "veg"})
+    assert pub_menu.status_code == 200
+    pub_menu_payload = pub_menu.json()
+    assert pub_menu_payload["restaurant"]["injection_sanitized"] is True
+    assert pub_menu_payload["raw_dish_count"] == 25
+    assert pub_menu_payload["excluded_duplicates"] == 10
+    assert len(pub_menu_payload["dishes"]) == 15
+    assert len({d["name"].strip().lower() for d in pub_menu_payload["dishes"]}) == 15
+
+
+def test_global_deduplication_and_variant_preservation(client):
+    """Verify exact/near duplicates are excluded across all 120 menus while genuine variants and cross-kitchen names remain intact."""
+    # Health reports canonical active menu count alongside raw dataset audit totals
+    health = client.get("/api/health").json()
+    assert health["restaurants"] == 120
+    assert health["raw_dishes"] == 3000
+    assert health["excluded_duplicate_dishes"] == 882
+    assert health["dishes"] == 2118
+
+    headers, _ = _eval_headers(client, diet="nonveg", city="Bengaluru")
+    conn = get_connection()
+    try:
+        r_ids = [r[0] for r in conn.execute("SELECT id FROM restaurants ORDER BY id").fetchall()]
+        canon_ids = {r[0] for r in conn.execute("SELECT id FROM dishes WHERE is_duplicate = 0").fetchall()}
+        assert len(r_ids) == 120
+        assert len(canon_ids) == 2118
+    finally:
+        conn.close()
+
+    # Check every one of the 120 restaurants via /menu and assert zero duplicate names within any kitchen
+    total_menu_items = 0
+    for rid in r_ids:
+        res = client.get(f"/api/restaurants/{rid}/menu", params={"safe_only": False}, headers=headers)
+        assert res.status_code == 200
+        menu_dishes = res.json()["dishes"]
+        names = [d["name"].strip().lower() for d in menu_dishes]
+        assert len(names) == len(set(names)), f"Duplicate dish names in {rid}: {names}"
+        assert all(d["id"] in canon_ids for d in menu_dishes)
+        total_menu_items += len(menu_dishes)
+    assert total_menu_items == 2118
+
+    # R019 & R073: genuine variants preserved, accidental repeats collapsed
+    r019_names = {
+        d["name"]
+        for d in client.get("/api/restaurants/R019/menu", params={"safe_only": False}, headers=headers).json()["dishes"]
+    }
+    assert "Veg Hakka Noodles" in r019_names
+    assert "Veg Hakka Noodles (Regular)" in r019_names
+    assert "Schezwan Fried Rice" in r019_names
+
+    r073_names = {
+        d["name"]
+        for d in client.get("/api/restaurants/R073/menu", params={"safe_only": False}, headers=headers).json()["dishes"]
+    }
+    assert "Aloo Paratha" in r073_names
+    assert "Aloo Paratha (Regular)" in r073_names
+    assert "Paneer Butter Masala" in r073_names
+    assert "Paneer Butter Masala (Large)" in r073_names
+    assert "Paneer Butter Masala (Special)" in r073_names
+
+    # Identical dish names across different restaurants must NOT be merged
+    cross_rest = client.get("/api/restaurants", params={"query": "Masala Dosa", "city": "Bengaluru"}, headers=headers).json()
+    dosa_restaurants = [r["id"] for r in cross_rest["restaurants"]]
+    assert len(set(dosa_restaurants)) > 1
+
+    # Raw dataset ID compatibility preserved (e.g. D0774 exact dup of D0763 still accepted if automated caller specifies it directly)
+    assert client.post("/api/cart/items", json={"dish_id": "D0001", "quantity": 1}, headers=headers).status_code == 200

@@ -97,7 +97,8 @@ def health():
     conn = get_connection()
     try:
         rest_count = conn.execute("SELECT COUNT(*) FROM restaurants").fetchone()[0]
-        dish_count = conn.execute("SELECT COUNT(*) FROM dishes").fetchone()[0]
+        raw_dish_count = conn.execute("SELECT COUNT(*) FROM dishes").fetchone()[0]
+        dish_count = conn.execute("SELECT COUNT(*) FROM dishes WHERE is_duplicate = 0").fetchone()[0]
     finally:
         conn.close()
     return {
@@ -105,7 +106,66 @@ def health():
         "service": "twiggy-genie",
         "restaurants": rest_count,
         "dishes": dish_count,
+        "raw_dishes": raw_dish_count,
+        "excluded_duplicate_dishes": raw_dish_count - dish_count,
     }
+
+
+@app.get("/api/public/showcase")
+def public_showcase(
+    city: str = Query(default="Bengaluru"),
+    diet: str = Query(default="nonveg"),
+    allergens: Optional[str] = Query(default=None),
+    cuisine: Optional[str] = Query(default=None),
+    query: Optional[str] = Query(default=None),
+    max_price: Optional[int] = Query(default=None),
+    max_eta: Optional[int] = Query(default=None),
+    only_open: bool = Query(default=True),
+):
+    """Read-only public catalog preview using the real dataset before user sign-in."""
+    alg_list = [a.strip() for a in allergens.split(",") if a.strip()] if allergens else []
+    lat, lng = city_default_coords(city)
+    guest_profile = {
+        "id": "public-preview",
+        "city": city,
+        "lat": lat,
+        "lng": lng,
+        "diet": diet if diet in ("veg", "jain", "eggetarian", "nonveg") else "nonveg",
+        "allergens": normalize_allergens(alg_list),
+        "budget": 500,
+    }
+    return commerce.search_restaurants(
+        guest_profile,
+        query=query,
+        cuisine=cuisine,
+        city=city,
+        max_price=max_price,
+        max_eta=max_eta,
+        only_open=only_open,
+        limit=24,
+    )
+
+
+@app.get("/api/public/restaurants/{restaurant_id}/menu")
+def public_restaurant_menu(
+    restaurant_id: str,
+    city: str = Query(default="Bengaluru"),
+    diet: str = Query(default="nonveg"),
+    allergens: Optional[str] = Query(default=None),
+):
+    """Read-only public restaurant menu preview before user sign-in."""
+    alg_list = [a.strip() for a in allergens.split(",") if a.strip()] if allergens else []
+    lat, lng = city_default_coords(city)
+    guest_profile = {
+        "id": "public-preview",
+        "city": city,
+        "lat": lat,
+        "lng": lng,
+        "diet": diet if diet in ("veg", "jain", "eggetarian", "nonveg") else "nonveg",
+        "allergens": normalize_allergens(alg_list),
+        "budget": 500,
+    }
+    return _handle_guardrail(commerce.get_menu, guest_profile, restaurant_id=restaurant_id, safe_only=False)
 
 
 @app.post("/api/eval/token", response_model=EvalTokenResponse)
@@ -212,6 +272,7 @@ def api_search_restaurants(
         min_spice=min_spice,
         max_spice=max_spice,
         only_open=only_open,
+        limit=24,
     )
 
 

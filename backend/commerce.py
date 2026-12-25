@@ -156,7 +156,7 @@ def search_restaurants(
         total_filtered_unsafe = 0
         for r in rest_rows:
             dish_rows = conn.execute(
-                "SELECT * FROM dishes WHERE restaurant_id = ? ORDER BY rating DESC",
+                "SELECT * FROM dishes WHERE restaurant_id = ? AND is_duplicate = 0 ORDER BY rating DESC, price ASC",
                 (r["id"],),
             ).fetchall()
 
@@ -193,7 +193,20 @@ def search_restaurants(
             entry = _format_restaurant(r, user)
             if matching_safe_dishes:
                 entry["estimated_eta_minutes"] = min(d["delivery_eta_minutes"] for d in matching_safe_dishes)
-            entry["matching_safe_dishes"] = matching_safe_dishes[:5]
+            if not tokens and len(matching_safe_dishes) > 1:
+                seen_bases = set()
+                diverse_first = []
+                variant_rest = []
+                for md in matching_safe_dishes:
+                    base = re.sub(r"\s*\((Combo|Large|Regular|Special)\)$", "", md["name"]).strip().lower()
+                    if base not in seen_bases:
+                        seen_bases.add(base)
+                        diverse_first.append(md)
+                    else:
+                        variant_rest.append(md)
+                entry["matching_safe_dishes"] = (diverse_first + variant_rest)[:5]
+            else:
+                entry["matching_safe_dishes"] = matching_safe_dishes[:5]
             results.append(entry)
 
         return {
@@ -215,18 +228,31 @@ def get_menu(
     min_spice: Optional[int] = None,
     max_spice: Optional[int] = None,
     safe_only: bool = True,
+    include_duplicates: bool = False,
 ) -> Dict[str, Any]:
-    """Return restaurant details and menu dishes with ETA and safety metadata."""
+    """Return restaurant details and deduplicated menu dishes with ETA and safety metadata."""
     conn = get_connection()
     try:
         rest = conn.execute("SELECT * FROM restaurants WHERE id = ?", (restaurant_id.strip(),)).fetchone()
         if not rest:
             raise GuardrailError("RESTAURANT_NOT_FOUND", f"Restaurant '{restaurant_id}' does not exist.")
         rest_dict = dict(rest)
+        raw_dish_count = conn.execute(
+            "SELECT COUNT(*) FROM dishes WHERE restaurant_id = ?", (rest["id"],)
+        ).fetchone()[0]
+        dup_sql = "" if include_duplicates else " AND is_duplicate = 0"
         dish_rows = conn.execute(
-            "SELECT * FROM dishes WHERE restaurant_id = ? ORDER BY rating DESC, price ASC",
+            f"SELECT * FROM dishes WHERE restaurant_id = ?{dup_sql} ORDER BY rating DESC, price ASC",
             (rest["id"],),
         ).fetchall()
+        excluded_duplicates = (
+            0
+            if include_duplicates
+            else conn.execute(
+                "SELECT COUNT(*) FROM dishes WHERE restaurant_id = ? AND is_duplicate = 1",
+                (rest["id"],),
+            ).fetchone()[0]
+        )
 
         dishes: List[Dict[str, Any]] = []
         for d in dish_rows:
@@ -249,6 +275,8 @@ def get_menu(
         return {
             "restaurant": _format_restaurant(rest, user),
             "dish_count": len(dishes),
+            "raw_dish_count": raw_dish_count,
+            "excluded_duplicates": excluded_duplicates,
             "dishes": dishes,
         }
     finally:
