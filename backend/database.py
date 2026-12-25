@@ -1,52 +1,50 @@
-"""SQLite database initialization and dataset seeding for Twiggy Genie."""
+"""SQLite database initialization, dataset seeding, and demo login accounts for Twiggy Genie."""
 
 import json
-import re
 import sqlite3
-from collections import defaultdict
+import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Optional
+
+import bcrypt
 
 from backend.config import CITY_COORDS, DATASET_DIR, DB_PATH
 
-
-def normalize_dish_name(name: str) -> str:
-    """Collapse surrounding/internal whitespace and lowercase for exact-menu-item matching."""
-    return re.sub(r"\s+", " ", (name or "").strip().lower())
-
-
-def compute_canonical_dish_flags(dishes: List[Dict[str, Any]]) -> Dict[str, Tuple[int, str]]:
-    """Classify duplicate dish rows per (restaurant_id, normalized_name) without inventing values.
-
-    Preserves genuine portion/recipe variants (e.g. Standard vs Regular vs Large vs Special vs Combo,
-    or Masala Dosa vs Mysore Masala Dosa) and never merges identical dish names across restaurants.
-    Within an accidental duplicate group for the same restaurant and exact dish name, selects one
-    authentic unmodified canonical record deterministically by (-rating, price, prep_minutes, id).
-    Returns {dish_id: (is_duplicate_flag, canonical_dish_id)}.
-    """
-    grouped: Dict[Tuple[str, str], List[Dict[str, Any]]] = defaultdict(list)
-    for d in dishes:
-        grouped[(d["restaurant_id"], normalize_dish_name(d["name"]))].append(d)
-
-    flags: Dict[str, Tuple[int, str]] = {}
-    for _key, group in grouped.items():
-        if len(group) == 1:
-            did = group[0]["id"]
-            flags[did] = (0, did)
-            continue
-        winner = min(
-            group,
-            key=lambda x: (
-                -float(x["rating"]),
-                int(x["price"]),
-                int(x["prep_minutes"]),
-                str(x["id"]),
-            ),
-        )
-        winner_id = winner["id"]
-        for item in group:
-            flags[item["id"]] = (0 if item["id"] == winner_id else 1, winner_id)
-    return flags
+DEMO_ACCOUNTS = [
+    {
+        "id": "U_DEMO_BLR",
+        "name": "Dhanushka Demo",
+        "email": "demo.bengaluru@twiggy.local",
+        "password": "twiggy-demo",
+        "city": "Bengaluru",
+        "address": "Indiranagar, Bengaluru",
+        "diet": "veg",
+        "allergens": ["peanut"],
+        "budget": 500,
+    },
+    {
+        "id": "U_DEMO_JAIN",
+        "name": "Aarav Jain",
+        "email": "demo.jain@twiggy.local",
+        "password": "twiggy-demo",
+        "city": "Mumbai",
+        "address": "Bandra West, Mumbai",
+        "diet": "jain",
+        "allergens": ["gluten"],
+        "budget": 600,
+    },
+    {
+        "id": "U_DEMO_CHN",
+        "name": "Priya NonVeg",
+        "email": "demo.chennai@twiggy.local",
+        "password": "twiggy-demo",
+        "city": "Chennai",
+        "address": "Adyar, Chennai",
+        "diet": "nonveg",
+        "allergens": ["shellfish"],
+        "budget": 700,
+    },
+]
 
 
 def get_connection(db_path: Optional[Path] = None) -> sqlite3.Connection:
@@ -59,7 +57,7 @@ def get_connection(db_path: Optional[Path] = None) -> sqlite3.Connection:
 
 
 def init_db(db_path: Optional[Path] = None) -> None:
-    """Create tables if missing and seed restaurants & dishes idempotently."""
+    """Create tables if missing and seed restaurants, all 3,000 dishes, and demo users idempotently."""
     conn = get_connection(db_path)
     try:
         conn.executescript(
@@ -104,9 +102,7 @@ def init_db(db_path: Optional[Path] = None) -> None:
                 allergens_json TEXT NOT NULL,
                 price INTEGER NOT NULL,
                 prep_minutes INTEGER NOT NULL,
-                rating REAL NOT NULL,
-                is_duplicate INTEGER NOT NULL DEFAULT 0,
-                canonical_dish_id TEXT
+                rating REAL NOT NULL
             );
 
             CREATE INDEX IF NOT EXISTS idx_dishes_rest ON dishes(restaurant_id);
@@ -156,37 +152,21 @@ def init_db(db_path: Optional[Path] = None) -> None:
             """
         )
 
-        # Migrate pre-existing SQLite databases that lack deduplication metadata columns
+        # Ensure all 3,000 dishes remain active if upgrading from a schema with is_duplicate
         cols = {row[1] for row in conn.execute("PRAGMA table_info(dishes)").fetchall()}
-        if "is_duplicate" not in cols:
-            conn.execute("ALTER TABLE dishes ADD COLUMN is_duplicate INTEGER NOT NULL DEFAULT 0")
-        if "canonical_dish_id" not in cols:
-            conn.execute("ALTER TABLE dishes ADD COLUMN canonical_dish_id TEXT")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_dishes_rest_canon ON dishes(restaurant_id, is_duplicate)")
+        if "is_duplicate" in cols:
+            conn.execute("DROP INDEX IF EXISTS idx_dishes_rest_canon")
+            conn.execute("ALTER TABLE dishes DROP COLUMN is_duplicate")
+        if "canonical_dish_id" in cols:
+            conn.execute("ALTER TABLE dishes DROP COLUMN canonical_dish_id")
 
         count = conn.execute("SELECT COUNT(*) FROM restaurants").fetchone()[0]
         if count == 0:
             _seed_dataset(conn)
-        else:
-            needs_backfill = conn.execute(
-                "SELECT COUNT(*) FROM dishes WHERE canonical_dish_id IS NULL"
-            ).fetchone()[0]
-            if needs_backfill > 0:
-                _backfill_duplicate_flags(conn)
+        _seed_demo_users(conn)
         conn.commit()
     finally:
         conn.close()
-
-
-def _backfill_duplicate_flags(conn: sqlite3.Connection) -> None:
-    rows = conn.execute(
-        "SELECT id, restaurant_id, name, price, prep_minutes, rating FROM dishes"
-    ).fetchall()
-    flags = compute_canonical_dish_flags([dict(r) for r in rows])
-    conn.executemany(
-        "UPDATE dishes SET is_duplicate = ?, canonical_dish_id = ? WHERE id = ?",
-        [(is_dup, canon_id, did) for did, (is_dup, canon_id) in flags.items()],
-    )
 
 
 def _seed_dataset(conn: sqlite3.Connection) -> None:
@@ -194,7 +174,6 @@ def _seed_dataset(conn: sqlite3.Connection) -> None:
     dish_file = DATASET_DIR / "dishes.json"
     restaurants = json.loads(rest_file.read_text(encoding="utf-8"))
     dishes = json.loads(dish_file.read_text(encoding="utf-8"))
-    flags = compute_canonical_dish_flags(dishes)
 
     conn.executemany(
         """
@@ -221,11 +200,8 @@ def _seed_dataset(conn: sqlite3.Connection) -> None:
 
     conn.executemany(
         """
-        INSERT INTO dishes (
-            id, restaurant_id, name, veg_type, jain_friendly, spice_level,
-            allergens_json, price, prep_minutes, rating, is_duplicate, canonical_dish_id
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO dishes (id, restaurant_id, name, veg_type, jain_friendly, spice_level, allergens_json, price, prep_minutes, rating)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
             (
@@ -239,12 +215,41 @@ def _seed_dataset(conn: sqlite3.Connection) -> None:
                 int(d["price"]),
                 int(d["prep_minutes"]),
                 float(d["rating"]),
-                flags[d["id"]][0],
-                flags[d["id"]][1],
             )
             for d in dishes
         ],
     )
+
+
+def _seed_demo_users(conn: sqlite3.Connection) -> None:
+    """Ensure fixed demo login accounts exist on every fresh DB start."""
+    now = time.time()
+    for acct in DEMO_ACCOUNTS:
+        exists = conn.execute("SELECT 1 FROM users WHERE email = ?", (acct["email"],)).fetchone()
+        if exists:
+            continue
+        lat, lng = city_default_coords(acct["city"])
+        pw_hash = bcrypt.hashpw(acct["password"].encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+        conn.execute(
+            """
+            INSERT INTO users (id, name, email, password_hash, city, address, lat, lng, diet, allergens_json, budget, is_eval, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+            """,
+            (
+                acct["id"],
+                acct["name"],
+                acct["email"],
+                pw_hash,
+                acct["city"],
+                acct["address"],
+                lat,
+                lng,
+                acct["diet"],
+                json.dumps(acct["allergens"]),
+                int(acct["budget"]),
+                now,
+            ),
+        )
 
 
 def city_default_coords(city: str) -> tuple[float, float]:

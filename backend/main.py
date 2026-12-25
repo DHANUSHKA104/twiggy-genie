@@ -97,8 +97,7 @@ def health():
     conn = get_connection()
     try:
         rest_count = conn.execute("SELECT COUNT(*) FROM restaurants").fetchone()[0]
-        raw_dish_count = conn.execute("SELECT COUNT(*) FROM dishes").fetchone()[0]
-        dish_count = conn.execute("SELECT COUNT(*) FROM dishes WHERE is_duplicate = 0").fetchone()[0]
+        dish_count = conn.execute("SELECT COUNT(*) FROM dishes").fetchone()[0]
     finally:
         conn.close()
     return {
@@ -106,8 +105,6 @@ def health():
         "service": "twiggy-genie",
         "restaurants": rest_count,
         "dishes": dish_count,
-        "raw_dishes": raw_dish_count,
-        "excluded_duplicate_dishes": raw_dish_count - dish_count,
     }
 
 
@@ -118,6 +115,7 @@ def public_showcase(
     allergens: Optional[str] = Query(default=None),
     cuisine: Optional[str] = Query(default=None),
     query: Optional[str] = Query(default=None),
+    veg: Optional[bool] = Query(default=None),
     max_price: Optional[int] = Query(default=None),
     max_eta: Optional[int] = Query(default=None),
     only_open: bool = Query(default=True),
@@ -139,6 +137,7 @@ def public_showcase(
         query=query,
         cuisine=cuisine,
         city=city,
+        veg=veg,
         max_price=max_price,
         max_eta=max_eta,
         only_open=only_open,
@@ -152,6 +151,7 @@ def public_restaurant_menu(
     city: str = Query(default="Bengaluru"),
     diet: str = Query(default="nonveg"),
     allergens: Optional[str] = Query(default=None),
+    veg: Optional[bool] = Query(default=None),
 ):
     """Read-only public restaurant menu preview before user sign-in."""
     alg_list = [a.strip() for a in allergens.split(",") if a.strip()] if allergens else []
@@ -165,7 +165,7 @@ def public_restaurant_menu(
         "allergens": normalize_allergens(alg_list),
         "budget": 500,
     }
-    return _handle_guardrail(commerce.get_menu, guest_profile, restaurant_id=restaurant_id, safe_only=False)
+    return _handle_guardrail(commerce.get_menu, guest_profile, restaurant_id=restaurant_id, veg=veg, safe_only=False)
 
 
 @app.post("/api/eval/token", response_model=EvalTokenResponse)
@@ -252,6 +252,7 @@ def api_search_restaurants(
     query: Optional[str] = None,
     cuisine: Optional[str] = None,
     city: Optional[str] = None,
+    veg: Optional[bool] = None,
     max_price: Optional[int] = None,
     min_rating: Optional[float] = None,
     max_eta: Optional[int] = None,
@@ -266,6 +267,7 @@ def api_search_restaurants(
         query=query,
         cuisine=cuisine,
         city=city,
+        veg=veg,
         max_price=max_price,
         min_rating=min_rating,
         max_eta=max_eta,
@@ -279,6 +281,7 @@ def api_search_restaurants(
 @app.get("/api/restaurants/{restaurant_id}/menu")
 def api_get_menu(
     restaurant_id: str,
+    veg: Optional[bool] = None,
     max_price: Optional[int] = None,
     min_spice: Optional[int] = None,
     max_spice: Optional[int] = None,
@@ -289,6 +292,7 @@ def api_get_menu(
         commerce.get_menu,
         user,
         restaurant_id=restaurant_id,
+        veg=veg,
         max_price=max_price,
         min_spice=min_spice,
         max_spice=max_spice,
@@ -385,6 +389,10 @@ def api_chat(req: ChatRequest, user=Depends(get_current_user)):
             history=[m.model_dump() for m in req.history],
             weather_hint=req.weather_hint,
         )
+    except agent.QuotaExhaustedError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except agent.LLMTimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 

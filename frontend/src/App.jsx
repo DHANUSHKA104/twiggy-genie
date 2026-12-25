@@ -83,6 +83,7 @@ export default function App() {
       const params = {
         ...(filters.query?.trim() ? { query: filters.query.trim() } : {}),
         ...(filters.cuisine ? { cuisine: filters.cuisine } : {}),
+        ...(filters.veg === true ? { veg: true } : {}),
         ...(filters.max_price ? { max_price: Number(filters.max_price) } : {}),
         ...(filters.max_eta ? { max_eta: Number(filters.max_eta) } : {}),
         ...(filters.only_open !== undefined ? { only_open: filters.only_open } : {}),

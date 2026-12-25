@@ -263,6 +263,31 @@ export default function AuthCard({ onAuthenticated }) {
             )}
 
             <form onSubmit={submit} className="space-y-4">
+              {mode === 'login' && (
+                <div className="p-3 rounded-xl bg-[#FAF7F2] border border-[#E7DFD3] text-[11px] text-stone-700 space-y-1.5">
+                  <div className="font-semibold text-stone-800">Seeded demo logins (password: <code className="font-mono">twiggy-demo</code>)</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { email: 'demo.bengaluru@twiggy.local', label: 'Veg (Bengaluru)' },
+                      { email: 'demo.jain@twiggy.local', label: 'Jain (Mumbai)' },
+                      { email: 'demo.chennai@twiggy.local', label: 'Non-Veg (Chennai)' },
+                    ].map((d) => (
+                      <button
+                        key={d.email}
+                        type="button"
+                        onClick={() => {
+                          setEmail(d.email)
+                          setPassword('twiggy-demo')
+                        }}
+                        className="px-2 py-1 rounded-lg bg-white border border-[#E7DFD3] hover:border-[#C2410C] text-[10px] font-medium"
+                      >
+                        {d.label}: {d.email}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {mode === 'register' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>

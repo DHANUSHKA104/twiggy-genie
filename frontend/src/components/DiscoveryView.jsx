@@ -27,13 +27,16 @@ export default function DiscoveryView({
   const [cuisine, setCuisine] = useState(activeFilters.cuisine || '')
   const [maxPrice, setMaxPrice] = useState(activeFilters.max_price || '')
   const [maxEta, setMaxEta] = useState(activeFilters.max_eta || '')
+  const [vegOnly, setVegOnly] = useState(Boolean(activeFilters.veg))
   const [includeClosed, setIncludeClosed] = useState(activeFilters.only_open === false)
   const [sortBy, setSortBy] = useState('rating')
 
   const trigger = (overrides = {}) => {
+    const nextVeg = overrides.vegOnly ?? vegOnly
     const next = {
       query: overrides.query ?? query,
       cuisine: overrides.cuisine ?? cuisine,
+      veg: nextVeg ? true : undefined,
       max_price: overrides.max_price ?? maxPrice,
       max_eta: overrides.max_eta ?? maxEta,
       only_open: !(overrides.includeClosed ?? includeClosed),
@@ -66,18 +69,32 @@ export default function DiscoveryView({
             </p>
           </div>
 
-          <label className="inline-flex items-center gap-2 text-xs font-medium text-stone-700 bg-white px-3.5 py-2 rounded-xl border border-[#E7DFD3] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={includeClosed}
-              onChange={(e) => {
-                setIncludeClosed(e.target.checked)
-                trigger({ includeClosed: e.target.checked })
-              }}
-              className="accent-[#C2410C]"
-            />
-            Show closed kitchens
-          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-emerald-800 bg-emerald-50 px-3.5 py-2 rounded-xl border border-emerald-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={vegOnly}
+                onChange={(e) => {
+                  setVegOnly(e.target.checked)
+                  trigger({ vegOnly: e.target.checked })
+                }}
+                className="accent-emerald-700"
+              />
+              Pure Veg only
+            </label>
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-stone-700 bg-white px-3.5 py-2 rounded-xl border border-[#E7DFD3] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeClosed}
+                onChange={(e) => {
+                  setIncludeClosed(e.target.checked)
+                  trigger({ includeClosed: e.target.checked })
+                }}
+                className="accent-[#C2410C]"
+              />
+              Show closed kitchens
+            </label>
+          </div>
         </div>
 
         {/* Visual Category Strip */}
