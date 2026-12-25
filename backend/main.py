@@ -477,9 +477,7 @@ def merge_group(code: str, user=Depends(get_current_user)):
     finally:
         conn.close()
 
-    for item in items:
-        _handle_guardrail(commerce.add_to_cart, user, dish_id=item["dish_id"], quantity=item["quantity"])
-    return commerce.view_cart(user)
+    return _handle_guardrail(commerce.merge_group_items, user, items=items)
 
 
 # ---------------- SERVE BUILT FRONTEND IN PRODUCTION ----------------

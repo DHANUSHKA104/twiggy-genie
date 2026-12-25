@@ -677,6 +677,39 @@ def list_orders(user: Dict[str, Any]) -> List[Dict[str, Any]]:
         conn.close()
 
 
+def merge_group_items(user: Dict[str, Any], items: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Atomically validate all shared group-order dishes against host guardrails before merging into cart."""
+    conn = get_connection()
+    try:
+        for item in items:
+            dish_id = str(item["dish_id"]).strip()
+            dish = conn.execute("SELECT * FROM dishes WHERE id = ?", (dish_id,)).fetchone()
+            if not dish:
+                raise GuardrailError("DISH_NOT_FOUND", f"Dish '{dish_id}' was not found.")
+            rest = conn.execute("SELECT * FROM restaurants WHERE id = ?", (dish["restaurant_id"],)).fetchone()
+            if not rest or not rest["is_open"]:
+                raise GuardrailError(
+                    "RESTAURANT_CLOSED",
+                    f"Cannot add '{dish['name']}': restaurant '{rest['name'] if rest else dish['restaurant_id']}' is currently closed.",
+                )
+            diet_ok, diet_msg = check_diet_compatible(user["diet"], dish["veg_type"], bool(dish["jain_friendly"]))
+            if not diet_ok:
+                raise GuardrailError("DIET_VIOLATION", diet_msg, {"dish_id": dish["id"], "dish_name": dish["name"]})
+            allergen_ok, conflicts = check_allergen_safe(user["allergens"], json.loads(dish["allergens_json"]))
+            if not allergen_ok:
+                raise GuardrailError(
+                    "ALLERGEN_VIOLATION",
+                    f"Blocked '{dish['name']}': contains your allergen(s) {', '.join(conflicts)}.",
+                    {"dish_id": dish["id"], "conflicts": conflicts},
+                )
+    finally:
+        conn.close()
+
+    for item in items:
+        add_to_cart(user, dish_id=item["dish_id"], quantity=int(item["quantity"]))
+    return view_cart(user)
+
+
 def get_user_preferences(user: Dict[str, Any]) -> Dict[str, Any]:
     """Summarize past order favorites for G2 preference memory."""
     orders = list_orders(user)

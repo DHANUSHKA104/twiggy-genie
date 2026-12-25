@@ -253,6 +253,21 @@ export default function App() {
     }
   }
 
+  const handleOrdersUpdate = async (nextOrders) => {
+    setOrders(nextOrders || [])
+    for (const o of nextOrders || []) {
+      if (!lastStatusMapRef.current[o.order_id]) {
+        lastStatusMapRef.current[o.order_id] = o.status
+      }
+    }
+    try {
+      const { data } = await api.get('/preferences')
+      setPreferences(data)
+    } catch {
+      // ignore transient error
+    }
+  }
+
   const logout = () => {
     localStorage.removeItem('twiggy_token')
     setUser(null)
@@ -612,7 +627,7 @@ export default function App() {
             preferences={preferences}
             onClose={() => setGenieOpen(false)}
             onCartUpdate={setCart}
-            onOrdersUpdate={setOrders}
+            onOrdersUpdate={handleOrdersUpdate}
             externalMessages={liveStatusMessages}
             queuedPrompt={queuedPrompt}
             onQueuedPromptConsumed={() => setQueuedPrompt('')}

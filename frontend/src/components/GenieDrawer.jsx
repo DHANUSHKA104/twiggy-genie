@@ -42,6 +42,7 @@ export default function GenieDrawer({
 
         <div className="flex-1 overflow-hidden p-3 sm:p-4">
           <ChatPanel
+            key={user.id}
             user={user}
             cart={cart}
             preferences={preferences}
