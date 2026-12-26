@@ -325,7 +325,7 @@ export default function DiscoveryView({
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {sorted.map((r) => {
-            const topDish = r.matching_safe_dishes?.[0]
+            const topDish = r.matching_safe_dishes?.[0] || r.closed_preview_dish
             const cardSrc = topDish
               ? getDishImageMeta(topDish.name, r.cuisine).src
               : getCuisineImage(r.cuisine)
@@ -334,7 +334,9 @@ export default function DiscoveryView({
                 key={r.id}
                 type="button"
                 onClick={() => onOpenRestaurant(r.id)}
-                className="group text-left bg-white rounded-3xl border border-[#E7DFD3] overflow-hidden shadow-2xs hover:shadow-lg transition flex flex-col"
+                className={`group text-left bg-white rounded-3xl border overflow-hidden shadow-2xs hover:shadow-lg transition flex flex-col ${
+                  r.is_open ? 'border-[#E7DFD3]' : 'border-stone-300 opacity-85'
+                }`}
               >
                 <div className="relative aspect-[16/9] bg-[#F3EDE2] overflow-hidden">
                   <img
@@ -343,7 +345,9 @@ export default function DiscoveryView({
                     onError={(e) => {
                       e.currentTarget.src = FALLBACK_FOOD_SVG
                     }}
-                    className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
+                    className={`w-full h-full object-cover group-hover:scale-105 transition duration-500 ${
+                      r.is_open ? '' : 'grayscale-[45%]'
+                    }`}
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-stone-950/65 via-transparent to-transparent" />
                   <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
@@ -389,7 +393,17 @@ export default function DiscoveryView({
                     <p className="text-xs text-stone-500 line-clamp-1">{r.untrusted_merchant_note}</p>
                   </div>
 
-                  {topDish && (
+                  {!r.is_open ? (
+                    <div className="pt-2 border-t border-stone-100 text-[11px] text-stone-600 flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-stone-700">
+                        <Lock className="w-3 h-3 text-stone-500" />
+                        Closed · Ordering disabled ({r.open_hours})
+                      </span>
+                      <span className="text-stone-500 font-medium inline-flex items-center gap-0.5 shrink-0">
+                        View <ArrowRight className="w-3 h-3" />
+                      </span>
+                    </div>
+                  ) : topDish && (
                     <div className="pt-2 border-t border-stone-100 text-[11px] text-stone-600 flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-2 min-w-0">
                         <img

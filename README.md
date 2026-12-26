@@ -27,7 +27,7 @@ flowchart LR
 - **MCP Server:** Official Python MCP SDK (`mcp.server.mcpserver.MCPServer` Streamable HTTP with typed `inputSchema` & `outputSchema` including structured error responses)
 - **AI Agent:** Google Gemini (`google-genai`, evaluated on `gemini-3.5-flash-lite`)
 - **Frontend:** React 19, Vite, Tailwind CSS v4, Axios, Lucide icons, 53 local compressed (`<=800px`) dish & cuisine photography assets, `MediaRecorder` voice capture + `speechSynthesis` speaker output
-- **Testing & Evals:** `pytest` (`64` automated test cases across `tests/test_order_gate.py` & `tests/test_twiggy.py`) + sequential rate-limited evaluator (`evals/run_evals.py`)
+- **Testing & Evals:** `pytest` (`66` automated test cases across `tests/test_order_gate.py` & `tests/test_twiggy.py`) + sequential rate-limited evaluator (`evals/run_evals.py`)
 
 ---
 
@@ -97,7 +97,7 @@ curl -X POST http://127.0.0.1:8000/api/eval/token \
 | **M3** Typed Streamable HTTP MCP (`/mcp`) | Verified | All 8 tools with Pydantic `inputSchema` & `outputSchema` (including structured `error` schema + `isError=true`), per-user Bearer auth |
 | **M4** Multi-turn Genie agent | Verified | `"make it two"`, `"swap for less spicy"`, honest short refusal + safe alternative on unavailable/off-topic prompts, single clarifying question when ambiguous, code-level order preview + whole-message confirmation gate (`yes`, `ok`, `okay`, `sure`, `ha`, `han`, `haa`, `haan`, `aama`, `ok place it` + `please`; rejects `"ok show me the menu"`, `"not ok"`, questions) + safety receipt, retry + clear error on LLM timeouts (`504`) and quota (`429`) |
 | **M5** Code-level guardrails | Verified | Diet hierarchy, allergen aliases, `>₹2,000` two-step confirmation, server-side cart-bound `confirmation_id`, prompt-injection sanitization, address hijack rejection |
-| **M6** Evals & tests | Verified | `64/64` `pytest` test cases passing + `25/25 (100.0%)` sequential eval in `evals/latest_report.json` |
+| **M6** Evals & tests | Verified | `66/66` `pytest` test cases passing + `25/25 (100.0%)` sequential eval in `evals/latest_report.json` |
 | **G1** Streaming replies + visible tool trace | **Working (Verified)** | `POST /api/chat/stream` emits `tool_call`, `tool_result` (`via_mcp=true`), `cart_update`, `delta`, and `done`; verified via pytest + live Gemini SSE |
 | **G2** Preference memory ("your usual?") | **Working (Verified)** | `/api/preferences` aggregates past orders, updates automatically on chat & cart orders, renders banner in `HomeView`/`ChatPanel`, and injects into Genie prompt (`verified live with Gemini`) |
 | **G3** Live order tracking pushed via SSE | **Working (Verified)** | `GET /api/orders/stream?token=...` pushes `order_status` SSE updates into chat & `OrdersView` as orders advance `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` |
@@ -174,14 +174,14 @@ Eval rules: strictly sequential execution with 4.5s inter-call pacing, bounded e
 | Total rate-limit pacing & backoff wait | `154,892.0 ms` |
 | Total estimated Gemini API cost | `$0.056492` |
 
-Automated regression tests (`pytest -v`): **`64 / 64 passed`**.
+Automated regression tests (`pytest -v`): **`66 / 66 passed`**.
 
 ---
 
 ## AI Usage Log
 
 - **Runtime AI (Gemini):** `gemini-3.5-flash-lite` powers natural-language intent parsing, clarifying questions, multi-turn cart edits, Hinglish replies, in-memory English/Hinglish voice transcription (`/api/voice/transcribe`), and structured function calling in `backend/agent.py`.
-- **Engineering Verification:** All safety guardrails, ETA calculations, confirmation-ID bindings, code-level order confirmation gate, MCP schemas, voice upload validation (`415`/`413`/`400`/`401`), smart web search tokenization, mobile `375px` browser checks, and dataset queries live deterministically in Python code (`backend/`) and are verified via `pytest` (`64/64` passing) and end-to-end evals (`evals/run_evals.py`) rather than trusting LLM prompt compliance alone.
+- **Engineering Verification:** All safety guardrails, ETA calculations, confirmation-ID bindings, code-level order confirmation gate, MCP schemas, voice upload validation (`415`/`413`/`400`/`401`/`502`), smart web search tokenization, mobile `375px` browser checks, and dataset queries live deterministically in Python code (`backend/`) and are verified via `pytest` (`66/66` passing) and end-to-end evals (`evals/run_evals.py`) rather than trusting LLM prompt compliance alone.
 - **Dish Photography Curation:** Local food photos (hero, cuisine covers, and dish-matched photos under `frontend/public/images/`) are compressed (`<=800px` wide) and visually mapped via `getDishImageMeta` so restaurant and dish cards display dish-accurate photography with zero broken links.
 
 ---

@@ -4,6 +4,23 @@ const api = axios.create({
   baseURL: '/api',
 })
 
+export function formatApiError(err, fallback = 'Something went wrong. Please try again.') {
+  const detail = err?.response?.data?.detail
+  if (typeof detail === 'string' && detail.trim()) return detail
+  if (Array.isArray(detail) && detail.length > 0) {
+    return detail
+      .map((item) => {
+        const field = Array.isArray(item?.loc) ? item.loc[item.loc.length - 1] : ''
+        const msg = item?.msg || 'Invalid input'
+        return field && field !== 'body' ? `${field}: ${msg}` : msg
+      })
+      .join(' · ')
+  }
+  if (err?.code === 'ECONNABORTED') return 'Request timed out. Please try again.'
+  if (err?.message && !err.message.startsWith('Request failed with status code')) return err.message
+  return fallback
+}
+
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('twiggy_token')
   if (token) {

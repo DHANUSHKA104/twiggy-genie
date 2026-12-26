@@ -10,13 +10,17 @@ export default function GenieDrawer({
   onCartUpdate,
   onOrdersUpdate,
   externalMessages,
+  onClearSystemMessages,
   queuedPrompt,
   onQueuedPromptConsumed,
 }) {
-  if (!open) return null
-
   return (
-    <div className="fixed inset-0 z-50 bg-stone-950/50 backdrop-blur-xs flex justify-end">
+    <div
+      className={`fixed inset-0 z-50 bg-stone-950/50 backdrop-blur-xs flex justify-end ${
+        open ? '' : 'hidden'
+      }`}
+      aria-hidden={!open}
+    >
       <div className="w-full max-w-2xl bg-[#FAF7F2] h-full shadow-2xl border-l border-[#E7DFD3] flex flex-col animate-soft-in">
         <div className="px-5 py-3.5 bg-white border-b border-[#E7DFD3] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -49,6 +53,7 @@ export default function GenieDrawer({
             onCartUpdate={onCartUpdate}
             onOrdersUpdate={onOrdersUpdate}
             externalMessages={externalMessages}
+            onClearSystemMessages={onClearSystemMessages}
             queuedPrompt={queuedPrompt}
             onQueuedPromptConsumed={onQueuedPromptConsumed}
           />

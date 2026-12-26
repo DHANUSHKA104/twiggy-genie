@@ -8,7 +8,7 @@ import {
   Sparkles,
   UtensilsCrossed,
 } from 'lucide-react'
-import api from '../api'
+import api, { formatApiError } from '../api'
 
 const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Pune', 'Chennai']
 const DIETS = [
@@ -74,18 +74,40 @@ export default function AuthCard({ onAuthenticated }) {
   const submit = async (e) => {
     e.preventDefault()
     setError('')
+    const cleanEmail = email.trim().toLowerCase()
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setError('Please enter a valid email address.')
+      return
+    }
+    if (mode === 'register' && password.length < 4) {
+      setError('Password must be at least 4 characters.')
+      return
+    }
+    if (mode === 'login' && !password) {
+      setError('Please enter your password.')
+      return
+    }
     setLoading(true)
     try {
       const endpoint = mode === 'login' ? '/auth/login' : '/auth/register'
       const payload =
         mode === 'login'
-          ? { email, password }
-          : { name, email, password, city, address, diet, allergens, budget: Number(budget) }
+          ? { email: cleanEmail, password }
+          : {
+              name: name.trim(),
+              email: cleanEmail,
+              password,
+              city,
+              address: address.trim(),
+              diet,
+              allergens,
+              budget: Number(budget),
+            }
       const { data } = await api.post(endpoint, payload)
       localStorage.setItem('twiggy_token', data.token)
-      onAuthenticated(data.user)
+      onAuthenticated(data.user, 'account')
     } catch (err) {
-      setError(err.response?.data?.detail || 'Authentication failed')
+      setError(formatApiError(err, 'Authentication failed'))
     } finally {
       setLoading(false)
     }
@@ -105,9 +127,9 @@ export default function AuthCard({ onAuthenticated }) {
       })
       localStorage.setItem('twiggy_token', data.token)
       const me = await api.get('/auth/me')
-      onAuthenticated(me.data)
+      onAuthenticated(me.data, 'demo')
     } catch (err) {
-      setError(err.response?.data?.detail || 'Could not start demo session')
+      setError(formatApiError(err, 'Could not start demo session'))
     } finally {
       setLoading(false)
     }

@@ -880,17 +880,28 @@ def test_voice_transcribe_endpoint_and_order_gate(client, monkeypatch):
     )
     assert too_big.status_code == 413
 
+    valid_sample = b"RIFF0000WAVEfmt-" * 20
+
+    # Too-short clip rejected cleanly (400)
+    too_tiny = client.post(
+        "/api/voice/transcribe",
+        headers=headers,
+        data={"duration_seconds": "0.1"},
+        files={"audio": ("tiny.webm", b"\x1a\x45\xdf\xa3", "audio/webm")},
+    )
+    assert too_tiny.status_code == 400
+
     # Over-length duration rejected (400)
     too_long = client.post(
         "/api/voice/transcribe",
         headers=headers,
         data={"duration_seconds": "45"},
-        files={"audio": ("clip.webm", b"webm-audio-bytes", "audio/webm")},
+        files={"audio": ("clip.webm", valid_sample, "audio/webm")},
     )
     assert too_long.status_code == 400
 
-    # Quota and timeout errors map cleanly to 429 and 504
-    monkeypatch.setattr(agent, "GEMINI_API_KEY", "test-dummy-key")
+    # Quota, timeout, 400 INVALID_ARGUMENT, and 502 Gemini errors map cleanly without leaking keys
+    monkeypatch.setattr(agent, "GEMINI_API_KEY", "AIzaTestSecretDummyKey1234567890")
     monkeypatch.setattr(agent.time, "sleep", lambda _s: None)
 
     class _QuotaClient:
@@ -905,7 +916,7 @@ def test_voice_transcribe_endpoint_and_order_gate(client, monkeypatch):
         "/api/voice/transcribe",
         headers=headers,
         data={"duration_seconds": "2.4"},
-        files={"audio": ("clip.webm", b"fake-webm-bytes", "audio/webm;codecs=opus")},
+        files={"audio": ("clip.webm", valid_sample, "audio/webm;codecs=opus")},
     )
     assert quota_res.status_code == 429
 
@@ -921,9 +932,46 @@ def test_voice_transcribe_endpoint_and_order_gate(client, monkeypatch):
         "/api/voice/transcribe",
         headers=headers,
         data={"duration_seconds": "2.4"},
-        files={"audio": ("clip.wav", b"RIFF0000WAVEfmt ", "audio/wav")},
+        files={"audio": ("clip.wav", valid_sample, "audio/wav")},
     )
     assert timeout_res.status_code == 504
+
+    class _InvalidArgClient:
+        def __init__(self):
+            self.models = self
+
+        def generate_content(self, **kwargs):
+            err = RuntimeError("400 INVALID_ARGUMENT: Unable to process input audio for AIzaTestSecretDummyKey1234567890")
+            err.code = 400
+            raise err
+
+    monkeypatch.setattr(agent, "_create_genai_client", lambda: _InvalidArgClient())
+    bad_audio_res = client.post(
+        "/api/voice/transcribe",
+        headers=headers,
+        data={"duration_seconds": "1.5"},
+        files={"audio": ("corrupt.webm", valid_sample, "audio/webm")},
+    )
+    assert bad_audio_res.status_code == 400
+    assert "AIzaTestSecretDummyKey" not in bad_audio_res.json()["detail"]
+
+    class _GenericErrorClient:
+        def __init__(self):
+            self.models = self
+
+        def generate_content(self, **kwargs):
+            raise ValueError("Unexpected upstream error with AIzaTestSecretDummyKey1234567890")
+
+    monkeypatch.setattr(agent, "_create_genai_client", lambda: _GenericErrorClient())
+    err_res = client.post(
+        "/api/voice/transcribe",
+        headers=headers,
+        data={"duration_seconds": "1.5"},
+        files={"audio": ("bad.mp4", valid_sample, "audio/mp4")},
+    )
+    assert err_res.status_code == 502
+    assert "temporarily unavailable" in err_res.json()["detail"].lower()
+    assert "AIzaTestSecretDummyKey" not in err_res.json()["detail"]
 
     # Successful English/Hinglish transcription returns plain text for input review; spoken "yes" still obeys _gate_order
     captured_parts = []
@@ -942,7 +990,7 @@ def test_voice_transcribe_endpoint_and_order_gate(client, monkeypatch):
         "/api/voice/transcribe",
         headers=headers,
         data={"duration_seconds": "1.2"},
-        files={"audio": ("yes.webm", b"fake-webm-bytes", "audio/webm")},
+        files={"audio": ("yes.webm", valid_sample, "audio/webm")},
     )
     assert ok_res.status_code == 200
     transcript = ok_res.json()["transcript"]
@@ -970,3 +1018,67 @@ def test_voice_transcribe_endpoint_and_order_gate(client, monkeypatch):
     chat_res = client.post("/api/chat", json={"message": transcript}, headers=headers)
     assert chat_res.status_code == 200
     assert len(client.get("/api/orders", headers=headers).json()) == 0
+
+
+def test_closed_kitchens_appear_with_filters_when_only_open_false_and_remain_non_orderable(client):
+    """Bug 5: Bengaluru has 20 restaurants (2 closed); all 20 show when only_open=False even with filters, and closed ones remain non-orderable."""
+    headers, _ = _eval_headers(client, diet="veg", allergens=["peanut"], city="Bengaluru", budget=600)
+
+    res_all = client.get("/api/restaurants", params={"only_open": False}, headers=headers)
+    assert res_all.status_code == 200
+    assert res_all.json()["count"] == 20
+    closed_rests = [r for r in res_all.json()["restaurants"] if not r["is_open"]]
+    assert len(closed_rests) == 2
+
+    # Even with Pure Veg and max_price filters active, closed kitchens still appear cleanly when only_open=False
+    res_filtered = client.get("/api/restaurants", params={"only_open": False, "veg": True, "max_price": 450}, headers=headers)
+    assert res_filtered.status_code == 200
+    assert res_filtered.json()["count"] == 20
+    closed_filtered = [r for r in res_filtered.json()["restaurants"] if not r["is_open"]]
+    assert len(closed_filtered) == 2
+    for cr in closed_filtered:
+        assert cr["matching_safe_dishes"] == []
+
+    # Closed restaurant dishes are still blocked from entering cart
+    closed_dish = _find_dish(lambda d: d["city"] == "Bengaluru" and d["is_open"] == 0 and d["veg_type"] == "veg")
+    add_res = client.post("/api/cart/items", json={"dish_id": closed_dish["id"], "quantity": 1}, headers=headers)
+    assert add_res.status_code == 400
+    assert "RESTAURANT_CLOSED" in add_res.json()["detail"]
+
+
+def test_safety_receipt_hidden_when_place_order_succeeds_same_turn(client, monkeypatch):
+    """Bug 6: If preview_order and place_order both succeed in one confirmed turn, the 'nothing is ordered until you say yes' footer is hidden."""
+    headers, info = _eval_headers(client, diet="veg", allergens=["peanut"], city="Bengaluru", budget=600)
+    from backend.auth import get_user_by_id
+    user = get_user_by_id(info["user_id"])
+
+    safe_dish = _find_dish(lambda d: d["city"] == "Bengaluru" and d["is_open"] == 1 and d["veg_type"] == "veg" and "peanut" not in d["allergens"] and d["price"] <= 400)
+    assert client.post("/api/cart/items", json={"dish_id": safe_dish["id"], "quantity": 1}, headers=headers).status_code == 200
+    prev = client.post("/api/orders/preview", json={}, headers=headers).json()
+    time.sleep(0.05)
+
+    def _mk_fn_resp(name, args):
+        part = SimpleNamespace(function_call=SimpleNamespace(name=name, args=args), text=None)
+        return SimpleNamespace(
+            candidates=[SimpleNamespace(content=SimpleNamespace(role="model", parts=[part]))],
+            usage_metadata=SimpleNamespace(prompt_token_count=70, candidates_token_count=20),
+        )
+
+    def _mk_text_resp(text):
+        part = SimpleNamespace(function_call=None, text=text)
+        return SimpleNamespace(
+            candidates=[SimpleNamespace(content=SimpleNamespace(role="model", parts=[part]))],
+            usage_metadata=SimpleNamespace(prompt_token_count=90, candidates_token_count=25),
+        )
+
+    turns = [
+        _mk_fn_resp("preview_order", {}),
+        _mk_fn_resp("place_order", {"confirmation_id": prev["confirmation_id"]}),
+        _mk_text_resp("Order placed!"),
+    ]
+    monkeypatch.setattr(agent, "GEMINI_API_KEY", "test-dummy-key")
+    monkeypatch.setattr(agent, "_generate_with_backoff", lambda *a, **kw: (turns.pop(0), 0.0))
+
+    res = agent.run_agent_turn(user, "ok", history=[])
+    assert "nothing is ordered until you say yes" not in res["reply"].lower()
+    assert len(client.get("/api/orders", headers=headers).json()) == 1

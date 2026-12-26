@@ -437,8 +437,20 @@ async def api_voice_transcribe(
         raise HTTPException(status_code=429, detail=str(exc)) from exc
     except agent.LLMTimeoutError as exc:
         raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except agent.VoiceTranscriptionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        agent.logger.warning(
+            "Unexpected error in /api/voice/transcribe (type=%s, detail=%s)",
+            type(exc).__name__,
+            agent._safe_error_summary(exc),
+        )
+        raise HTTPException(
+            status_code=502,
+            detail="Voice transcription failed due to a temporary server error. Please try again or type below.",
+        ) from exc
     return {"transcript": transcript, "language_hint": "en/hi"}
 
 

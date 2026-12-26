@@ -270,9 +270,29 @@ def search_restaurants(
                 ).fetchall()
 
                 rest_haystack = f"{r['name']} {r['cuisine']}".lower()
+                is_rest_open = bool(r["is_open"])
                 matching_safe_dishes = []
+                matching_closed_dishes = []
                 for d in dish_rows:
                     formatted_d = _format_dish(d, dict(r), user)
+                    if not is_rest_open:
+                        # Closed restaurants never expose orderable/safe dishes,
+                        # but if only_open=False we still match menu items against filters so closed kitchens remain discoverable.
+                        if veg is True and formatted_d["veg_type"] != "veg":
+                            continue
+                        if max_price is not None and formatted_d["price"] > max_price:
+                            continue
+                        if max_eta is not None and formatted_d["delivery_eta_minutes"] > max_eta:
+                            continue
+                        if min_spice is not None and formatted_d["spice_level"] < min_spice:
+                            continue
+                        if max_spice is not None and formatted_d["spice_level"] > max_spice:
+                            continue
+                        dish_haystack = f"{formatted_d['name']} {rest_haystack}".lower()
+                        if tokens and not all(tok in dish_haystack for tok in tokens):
+                            continue
+                        matching_closed_dishes.append(formatted_d)
+                        continue
                     if not formatted_d["safe_for_user"]:
                         total_filtered_unsafe += 1
                         continue
@@ -291,20 +311,27 @@ def search_restaurants(
                         continue
                     matching_safe_dishes.append(formatted_d)
 
+                matched_any_dish = matching_safe_dishes if is_rest_open else matching_closed_dishes
                 rest_matches_query = (
                     not tokens
                     or all(tok in rest_haystack for tok in tokens)
-                    or len(matching_safe_dishes) > 0
+                    or len(matched_any_dish) > 0
                 )
                 if not rest_matches_query:
                     continue
-                if (veg is True or max_price is not None or max_eta is not None or min_spice is not None or max_spice is not None or tokens) and not matching_safe_dishes:
+                if (veg is True or max_price is not None or max_eta is not None or min_spice is not None or max_spice is not None or tokens) and not matched_any_dish:
                     continue
 
                 entry = _format_restaurant(r, user)
-                if matching_safe_dishes:
-                    entry["estimated_eta_minutes"] = min(d["delivery_eta_minutes"] for d in matching_safe_dishes)
+                if matched_any_dish:
+                    entry["estimated_eta_minutes"] = min(d["delivery_eta_minutes"] for d in matched_any_dish)
                 entry["matching_safe_dishes"] = matching_safe_dishes if tokens else matching_safe_dishes[:5]
+                if not is_rest_open and matching_closed_dishes:
+                    entry["closed_preview_dish"] = {
+                        "id": matching_closed_dishes[0]["id"],
+                        "name": matching_closed_dishes[0]["name"],
+                        "price": matching_closed_dishes[0]["price"],
+                    }
                 results.append(entry)
 
         cuisine_available_cities: List[str] = []

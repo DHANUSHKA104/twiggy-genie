@@ -14,7 +14,7 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react'
-import api from './api'
+import api, { formatApiError } from './api'
 import AuthCard from './components/AuthCard'
 import HomeView from './components/HomeView'
 import DiscoveryView from './components/DiscoveryView'
@@ -29,6 +29,7 @@ const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Pune', 'Chennai']
 
 export default function App() {
   const [user, setUser] = useState(null)
+  const [authSource, setAuthSource] = useState(null)
   const [checkingAuth, setCheckingAuth] = useState(true)
   const [guestProfile, setGuestProfile] = useState({
     name: 'Guest Foodie',
@@ -68,7 +69,7 @@ export default function App() {
   const [profileOpen, setProfileOpen] = useState(false)
   const [mcpOpen, setMcpOpen] = useState(false)
   const [authModalOpen, setAuthModalOpen] = useState(false)
-  const [queuedPrompt, setQueuedPrompt] = useState('')
+  const [queuedPrompt, setQueuedPrompt] = useState(null)
 
   // Shared group link state
   const [sharedGroup, setSharedGroup] = useState(null)
@@ -76,6 +77,11 @@ export default function App() {
   const [guestDishId, setGuestDishId] = useState('D0001')
 
   const lastStatusMapRef = useRef({})
+  const lastEventTsRef = useRef(0)
+  const nextEventTs = () => {
+    lastEventTsRef.current = Math.max(Date.now(), lastEventTsRef.current + 1)
+    return lastEventTsRef.current
+  }
   const groupCodeFromUrl = new URLSearchParams(window.location.search).get('group')
 
   useEffect(() => {
@@ -163,11 +169,14 @@ export default function App() {
     api
       .get('/auth/me')
       .then(async (res) => {
+        const storedSource = localStorage.getItem('twiggy_auth_source')
         setUser(res.data)
+        setAuthSource(storedSource || (res.data.is_eval ? 'demo' : 'account'))
         await Promise.all([refreshAuthedWorkspace(), fetchCatalog({}, res.data, guestProfile)])
       })
       .catch(() => {
         localStorage.removeItem('twiggy_token')
+        localStorage.removeItem('twiggy_auth_source')
         fetchCatalog({}, null, guestProfile)
       })
       .finally(() => setCheckingAuth(false))
@@ -187,9 +196,12 @@ export default function App() {
         for (const o of updatedOrders) {
           const prev = lastStatusMapRef.current[o.order_id]
           if (prev && prev !== o.status) {
+            const ts = nextEventTs()
             setLiveStatusMessages((msgs) => [
               ...msgs,
               {
+                id: `evt-${ts}`,
+                ts,
                 role: 'assistant',
                 isSystemEvent: true,
                 content: `Live Order Update (**${o.order_id}**): **${o.restaurant_name}** is now **${o.status}** (ETA ${o.eta_minutes}m).`,
@@ -217,8 +229,10 @@ export default function App() {
       address: guestProfile.address,
     })
     localStorage.setItem('twiggy_token', data.token)
+    localStorage.setItem('twiggy_auth_source', 'guest-auto')
     const me = await api.get('/auth/me')
     setUser(me.data)
+    setAuthSource('guest-auto')
     await refreshAuthedWorkspace()
     return me.data
   }
@@ -247,7 +261,7 @@ export default function App() {
       setCart(data.cart)
       setBanner({ type: 'ok', text: `Added ${dish.name} to your cart (${dish.why_safe})` })
     } catch (err) {
-      setBanner({ type: 'error', text: err.response?.data?.detail || 'Blocked by food safety guardrail' })
+      setBanner({ type: 'error', text: formatApiError(err, 'Blocked by food safety guardrail') })
     }
   }
 
@@ -255,10 +269,10 @@ export default function App() {
     setBanner(null)
     try {
       await ensureSession()
-      setQueuedPrompt(promptText)
       setGenieOpen(true)
+      setQueuedPrompt({ id: `${Date.now()}-${Math.random()}`, text: promptText })
     } catch (err) {
-      setBanner({ type: 'error', text: err.response?.data?.detail || 'Could not start Genie session' })
+      setBanner({ type: 'error', text: formatApiError(err, 'Could not start Genie session') })
     }
   }
 
@@ -267,7 +281,7 @@ export default function App() {
       await ensureSession()
       setCartOpen(true)
     } catch (err) {
-      setBanner({ type: 'error', text: err.response?.data?.detail || 'Could not load cart' })
+      setBanner({ type: 'error', text: formatApiError(err, 'Could not load cart') })
     }
   }
 
@@ -288,13 +302,20 @@ export default function App() {
 
   const logout = () => {
     localStorage.removeItem('twiggy_token')
+    localStorage.removeItem('twiggy_auth_source')
     setUser(null)
+    setAuthSource(null)
     setCart({ items: [], item_count: 0, total_amount: 0 })
     setOrders([])
     setPreferences(null)
     setLiveStatusMessages([])
+    lastStatusMapRef.current = {}
+    setQueuedPrompt(null)
     setGenieOpen(false)
     setCartOpen(false)
+    setMcpOpen(false)
+    setProfileOpen(false)
+    setDiscoveryFilters({})
     setPage('home')
     fetchCatalog({}, null, guestProfile)
   }
@@ -488,10 +509,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={async () => {
-                await ensureSession()
-                setMcpOpen(true)
-              }}
+              onClick={() => setMcpOpen(true)}
               className="p-2 rounded-xl border border-[#E7DFD3] bg-white hover:bg-stone-50 text-stone-700"
               title="MCP Server & Safety Inspector"
               aria-label="MCP Server & Safety Inspector"
@@ -499,7 +517,7 @@ export default function App() {
               <Cpu className="w-4 h-4" />
             </button>
 
-            {user && !user.is_eval ? (
+            {user && authSource !== 'guest-auto' ? (
               <button
                 type="button"
                 onClick={logout}
@@ -655,8 +673,9 @@ export default function App() {
             onCartUpdate={setCart}
             onOrdersUpdate={handleOrdersUpdate}
             externalMessages={liveStatusMessages}
+            onClearSystemMessages={() => setLiveStatusMessages([])}
             queuedPrompt={queuedPrompt}
-            onQueuedPromptConsumed={() => setQueuedPrompt('')}
+            onQueuedPromptConsumed={() => setQueuedPrompt(null)}
           />
           <CartDrawer
             open={cartOpen}
@@ -687,17 +706,15 @@ export default function App() {
               })
             }}
           />
-          <McpDrawer
-            user={user}
-            open={mcpOpen}
-            onClose={() => setMcpOpen(false)}
-            onRunPrompt={(prompt) => {
-              setQueuedPrompt(prompt)
-              setGenieOpen(true)
-            }}
-          />
         </>
       )}
+
+      <McpDrawer
+        user={activeProfile}
+        open={mcpOpen}
+        onClose={() => setMcpOpen(false)}
+        onRunPrompt={handleAskGenie}
+      />
 
       {authModalOpen && (
         <div className="fixed inset-0 z-50 bg-stone-950/60 backdrop-blur-xs overflow-y-auto p-4 flex items-center justify-center">
@@ -711,8 +728,10 @@ export default function App() {
               <X className="w-4 h-4" />
             </button>
             <AuthCard
-              onAuthenticated={async (authedUser) => {
+              onAuthenticated={async (authedUser, source = 'account') => {
+                localStorage.setItem('twiggy_auth_source', source)
                 setUser(authedUser)
+                setAuthSource(source)
                 setAuthModalOpen(false)
                 await Promise.all([refreshAuthedWorkspace(), fetchCatalog(discoveryFilters, authedUser, guestProfile)])
               }}

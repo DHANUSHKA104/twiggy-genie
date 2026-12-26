@@ -17,7 +17,7 @@ import {
   Wrench,
   XCircle,
 } from 'lucide-react'
-import api, { streamGenieChat } from '../api'
+import api, { formatApiError, streamGenieChat } from '../api'
 import FormattedMessage from './FormattedMessage'
 
 function ToolTrace({ tools }) {
@@ -100,16 +100,29 @@ export default function ChatPanel({
   onCartUpdate,
   onOrdersUpdate,
   externalMessages,
+  onClearSystemMessages,
   queuedPrompt,
   onQueuedPromptConsumed,
 }) {
-  const buildGreeting = (u) => ({
-    role: 'assistant',
-    content: `Hi **${u.name}**! Your Food Safety Shield is live in **${u.city}** (${u.diet}${
-      u.allergens?.length ? `, strictly blocking ${u.allergens.join(', ')}` : ''
-    }, ₹${u.budget} budget).\n\nTell me what you're craving, or test a safety guardrail below.`,
-    tools: [],
-  })
+  const lastTsRef = useRef(0)
+  const externalMaxTs = (externalMessages || []).reduce((m, x) => Math.max(m, x?.ts || 0), 0)
+  const nextTs = () => {
+    lastTsRef.current = Math.max(Date.now(), lastTsRef.current + 1, externalMaxTs + 1)
+    return lastTsRef.current
+  }
+
+  const buildGreeting = (u) => {
+    const ts = nextTs()
+    return {
+      id: `greet-${ts}`,
+      ts,
+      role: 'assistant',
+      content: `Hi **${u.name}**! Your Food Safety Shield is live in **${u.city}** (${u.diet}${
+        u.allergens?.length ? `, strictly blocking ${u.allergens.join(', ')}` : ''
+      }, ₹${u.budget} budget).\n\nTell me what you're craving, or test a safety guardrail below.`,
+      tools: [],
+    }
+  }
 
   const [messages, setMessages] = useState([buildGreeting(user)])
   const [input, setInput] = useState('')
@@ -120,6 +133,8 @@ export default function ChatPanel({
   const [voiceOut, setVoiceOut] = useState(false)
   const [voiceNotice, setVoiceNotice] = useState('')
   const bottomRef = useRef(null)
+  const voiceOutRef = useRef(false)
+  const lastQueuedIdRef = useRef(null)
   const mediaRecorderRef = useRef(null)
   const mediaStreamRef = useRef(null)
   const audioChunksRef = useRef([])
@@ -136,22 +151,47 @@ export default function ChatPanel({
       if (mediaStreamRef.current) {
         mediaStreamRef.current.getTracks().forEach((t) => t.stop())
       }
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel()
     }
   }, [])
 
   useEffect(() => {
-    if (queuedPrompt && !busy) {
-      sendMessage(queuedPrompt)
-      onQueuedPromptConsumed?.()
-    }
-  }, [queuedPrompt])
+    if (!queuedPrompt || busy) return
+    const qId = typeof queuedPrompt === 'object' ? queuedPrompt.id : queuedPrompt
+    const qText = typeof queuedPrompt === 'object' ? queuedPrompt.text : queuedPrompt
+    if (!qText || lastQueuedIdRef.current === qId) return
+    lastQueuedIdRef.current = qId
+    onQueuedPromptConsumed?.()
+    sendMessage(qText)
+  }, [queuedPrompt, busy])
 
-  const speak = (text) => {
-    if (!voiceOut || !('speechSynthesis' in window) || !text) return
+  const cleanForSpeech = (text) =>
+    String(text || '')
+      .replace(/[*`#_>-]/g, ' ')
+      .replace(/₹/g, ' rupees ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 380)
+
+  const speak = (text, force = false) => {
+    if (!('speechSynthesis' in window) || !text) return
+    if (!force && !voiceOutRef.current) return
     window.speechSynthesis.cancel()
-    const utter = new SpeechSynthesisUtterance(text.replace(/[*`#]/g, '').slice(0, 320))
+    const cleaned = cleanForSpeech(text)
+    if (!cleaned) return
+    const utter = new SpeechSynthesisUtterance(cleaned)
     utter.lang = 'en-IN'
     window.speechSynthesis.speak(utter)
+  }
+
+  const toggleVoiceOut = () => {
+    const next = !voiceOutRef.current
+    voiceOutRef.current = next
+    setVoiceOut(next)
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel()
+      if (next) speak('Voice replies on', true)
+    }
   }
 
   const stopRecordingStream = () => {
@@ -241,8 +281,8 @@ export default function ChatPanel({
       const blob = new Blob(audioChunksRef.current, { type: chosenMime })
       audioChunksRef.current = []
 
-      if (!blob.size) {
-        setVoiceNotice('No audio captured. Hold/speak clearly and tap again to stop.')
+      if (!blob.size || blob.size < 180 || durationSec < 0.35) {
+        setVoiceNotice('Recording was too short. Tap mic, speak for 1–2 seconds, then tap again to stop.')
         return
       }
       if (blob.size > 4 * 1024 * 1024) {
@@ -268,7 +308,7 @@ export default function ChatPanel({
         setVoiceNotice('Transcript placed in input box — review or edit before sending.')
       } catch (err) {
         const status = err.response?.status
-        const detail = err.response?.data?.detail
+        const detail = formatApiError(err, '')
         if (status === 429) {
           setVoiceNotice(detail || 'Voice quota exceeded. Wait a moment or type your request.')
         } else if (status === 504 || err.code === 'ECONNABORTED') {
@@ -303,10 +343,12 @@ export default function ChatPanel({
       .filter((m) => !m.isSystemEvent && m.content)
       .map((m) => ({ role: m.role, content: m.content }))
 
+    const userTs = nextTs()
+    const replyTs = nextTs()
     setMessages((prev) => [
       ...prev,
-      { role: 'user', content: text },
-      { role: 'assistant', content: '', tools: [], streaming: true },
+      { id: `msg-${userTs}`, ts: userTs, role: 'user', content: text },
+      { id: `msg-${replyTs}`, ts: replyTs, role: 'assistant', content: '', tools: [], streaming: true },
     ])
     setBusy(true)
 
@@ -413,7 +455,9 @@ export default function ChatPanel({
             : 'Order from Spice House 7, whatever they recommend',
         ]
 
-  const combinedMessages = [...messages, ...(externalMessages || [])]
+  const combinedMessages = [...messages, ...(externalMessages || [])].sort(
+    (a, b) => (a.ts || 0) - (b.ts || 0)
+  )
 
   return (
     <div className="flex flex-col h-full bg-white rounded-3xl border border-[#E7DFD3] shadow-sm overflow-hidden">
@@ -454,13 +498,13 @@ export default function ChatPanel({
           </div>
           <button
             type="button"
-            onClick={() => setVoiceOut((v) => !v)}
+            onClick={toggleVoiceOut}
             className={`p-2 rounded-xl border text-xs transition ${
               voiceOut
                 ? 'bg-orange-50 border-orange-300 text-[#C2410C]'
                 : 'bg-white border-[#E7DFD3] text-stone-600 hover:bg-stone-50'
             }`}
-            title="Toggle spoken replies"
+            title={voiceOut ? 'Disable spoken replies' : 'Enable spoken replies'}
             aria-label="Toggle spoken replies"
           >
             {voiceOut ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
@@ -468,7 +512,10 @@ export default function ChatPanel({
           <button
             type="button"
             disabled={busy}
-            onClick={() => setMessages([buildGreeting(user)])}
+            onClick={() => {
+              setMessages([buildGreeting(user)])
+              onClearSystemMessages?.()
+            }}
             className="p-2 rounded-xl border bg-white border-[#E7DFD3] text-stone-600 hover:bg-stone-50 disabled:opacity-40 transition"
             title="New conversation"
             aria-label="New conversation"
@@ -507,7 +554,7 @@ export default function ChatPanel({
       <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 bg-gradient-to-b from-white to-[#FAF7F2]/40">
         {combinedMessages.map((msg, idx) => (
           <div
-            key={idx}
+            key={msg.id || `${msg.role}-${msg.ts || idx}`}
             className={`flex gap-2.5 animate-soft-in ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
           >
             {msg.role !== 'user' && (

@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Check, Copy, Cpu, Play, ShieldAlert, Terminal, X } from 'lucide-react'
-import api from '../api'
+import { Check, Copy, Cpu, Play, RotateCw, ShieldAlert, Terminal, X } from 'lucide-react'
+import api, { formatApiError } from '../api'
 
 const MCP_TOOLS = [
   'search_restaurants',
@@ -39,7 +39,9 @@ const SAFETY_TESTS = [
 export default function McpDrawer({ user, open, onClose, onRunPrompt }) {
   const [mintedToken, setMintedToken] = useState('')
   const [minting, setMinting] = useState(false)
+  const [tokenError, setTokenError] = useState('')
   const [copied, setCopied] = useState(false)
+  const [runningLabel, setRunningLabel] = useState('')
 
   if (!open) return null
 
@@ -48,14 +50,17 @@ export default function McpDrawer({ user, open, onClose, onRunPrompt }) {
   const mintEvalToken = async () => {
     setMinting(true)
     setCopied(false)
+    setTokenError('')
     try {
       const { data } = await api.post('/eval/token', {
-        diet: user.diet,
-        allergens: user.allergens || [],
-        city: user.city,
-        budget: user.budget || 500,
+        diet: user?.diet || 'nonveg',
+        allergens: user?.allergens || [],
+        city: user?.city || 'Bengaluru',
+        budget: user?.budget || 500,
       })
       setMintedToken(data.token)
+    } catch (err) {
+      setTokenError(formatApiError(err, 'Could not generate eval token.'))
     } finally {
       setMinting(false)
     }
@@ -63,9 +68,35 @@ export default function McpDrawer({ user, open, onClose, onRunPrompt }) {
 
   const copyToken = async () => {
     if (!mintedToken) return
-    await navigator.clipboard?.writeText(mintedToken)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1800)
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(mintedToken)
+      } else {
+        throw new Error('clipboard unavailable')
+      }
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1800)
+    } catch {
+      try {
+        const el = document.createElement('textarea')
+        el.value = mintedToken
+        el.setAttribute('readonly', '')
+        el.style.position = 'fixed'
+        el.style.left = '-9999px'
+        document.body.appendChild(el)
+        el.select()
+        const ok = document.execCommand('copy')
+        document.body.removeChild(el)
+        if (ok) {
+          setCopied(true)
+          setTimeout(() => setCopied(false), 1800)
+        } else {
+          setTokenError('Select the token box and copy manually (Ctrl+C / Cmd+C).')
+        }
+      } catch {
+        setTokenError('Select the token box and copy manually (Ctrl+C / Cmd+C).')
+      }
+    }
   }
 
   return (
@@ -125,11 +156,17 @@ export default function McpDrawer({ user, open, onClose, onRunPrompt }) {
                 type="button"
                 disabled={minting}
                 onClick={mintEvalToken}
-                className="px-3 py-1.5 rounded-xl bg-[#1C1917] hover:bg-stone-800 text-white text-xs font-semibold shrink-0 disabled:opacity-50"
+                className="px-3 py-1.5 rounded-xl bg-[#1C1917] hover:bg-stone-800 text-white text-xs font-semibold shrink-0 inline-flex items-center gap-1.5 disabled:opacity-50"
               >
-                {minting ? 'Minting...' : 'Generate Eval Token'}
+                {minting && <RotateCw className="w-3.5 h-3.5 animate-spin" />}
+                {minting ? 'Generating...' : 'Generate Eval Token'}
               </button>
             </div>
+            {tokenError && (
+              <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                {tokenError}
+              </p>
+            )}
             {mintedToken && (
               <div className="space-y-2">
                 <div className="flex items-center gap-2">
@@ -168,13 +205,24 @@ export default function McpDrawer({ user, open, onClose, onRunPrompt }) {
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      onRunPrompt(item.prompt)
-                      onClose()
+                    disabled={Boolean(runningLabel)}
+                    onClick={async () => {
+                      setRunningLabel(item.label)
+                      try {
+                        await onRunPrompt(item.prompt)
+                        onClose()
+                      } finally {
+                        setRunningLabel('')
+                      }
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-[#C2410C] hover:bg-[#9A3412] text-white text-xs font-semibold inline-flex items-center gap-1 shrink-0"
+                    className="px-3 py-1.5 rounded-xl bg-[#C2410C] hover:bg-[#9A3412] text-white text-xs font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-60"
                   >
-                    <Play className="w-3 h-3" /> Try
+                    {runningLabel === item.label ? (
+                      <RotateCw className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Play className="w-3 h-3" />
+                    )}{' '}
+                    {runningLabel === item.label ? 'Sending...' : 'Try'}
                   </button>
                 </div>
               ))}

@@ -43,15 +43,21 @@ class LLMTimeoutError(RuntimeError):
 
 
 VOICE_MAX_BYTES = 4 * 1024 * 1024
+VOICE_MIN_BYTES = 150
 VOICE_MAX_DURATION_S = 30.0
+VOICE_MIN_DURATION_S = 0.3
 VOICE_ALLOWED_MIME_TYPES = {
     "audio/webm",
     "audio/ogg",
     "audio/mp4",
+    "audio/m4a",
+    "audio/x-m4a",
+    "audio/aac",
     "audio/mpeg",
     "audio/mp3",
     "audio/wav",
     "audio/x-wav",
+    "audio/x-matroska",
 }
 
 
@@ -63,6 +69,22 @@ class VoiceInputError(ValueError):
         self.status_code = status_code
 
 
+class VoiceTranscriptionError(RuntimeError):
+    """Raised when Gemini rejects or fails during voice transcription with a safe user-facing message."""
+
+    def __init__(self, message: str, status_code: int = 502):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _safe_error_summary(exc: Exception) -> str:
+    txt = str(exc or "")
+    if GEMINI_API_KEY:
+        txt = txt.replace(GEMINI_API_KEY, "[REDACTED]")
+    txt = re.sub(r"AIza[0-9A-Za-z_-]{20,}", "[REDACTED]", txt)
+    return txt.replace("\n", " ")[:180]
+
+
 def transcribe_audio_with_gemini(
     audio_bytes: bytes,
     mime_type: str,
@@ -72,29 +94,32 @@ def transcribe_audio_with_gemini(
     clean_mime = (mime_type or "").split(";")[0].strip().lower()
     if clean_mime not in VOICE_ALLOWED_MIME_TYPES:
         raise VoiceInputError(
-            "Unsupported audio format. Record with WebM, OGG, MP4, MP3, or WAV.",
+            "Unsupported audio format. Record with WebM, OGG, MP4, M4A, MP3, or WAV.",
             status_code=415,
         )
-    if not audio_bytes:
-        raise VoiceInputError("Audio recording was empty. Please speak clearly and try again.", status_code=400)
+    if not audio_bytes or len(audio_bytes) < VOICE_MIN_BYTES:
+        raise VoiceInputError(
+            "Recording was empty or too short. Hold and speak for at least a second, then stop.",
+            status_code=400,
+        )
     if len(audio_bytes) > VOICE_MAX_BYTES:
         raise VoiceInputError(
             f"Audio clip exceeds {VOICE_MAX_BYTES // (1024 * 1024)} MB limit. Keep recordings under 30 seconds.",
             status_code=413,
         )
-    if duration_seconds is not None and (duration_seconds <= 0 or duration_seconds > VOICE_MAX_DURATION_S):
+    if duration_seconds is not None and (duration_seconds < VOICE_MIN_DURATION_S or duration_seconds > VOICE_MAX_DURATION_S):
         raise VoiceInputError(
-            f"Audio recording must be {int(VOICE_MAX_DURATION_S)} seconds or shorter.",
+            f"Audio recording must be between {VOICE_MIN_DURATION_S}s and {int(VOICE_MAX_DURATION_S)}s.",
             status_code=400,
         )
     if not GEMINI_API_KEY:
-        raise RuntimeError("GEMINI_API_KEY is not configured on the server.")
+        raise VoiceTranscriptionError("Voice transcription is unavailable because GEMINI_API_KEY is not set.", status_code=503)
 
     prompt = (
         "Transcribe the user's spoken food-ordering request in English or Romanized Hinglish accurately. "
         "Output ONLY the transcribed plain text with no quotes, labels, timestamps, or commentary. "
-        "Preserve dish names, prices, numbers, and confirmation words like 'yes', 'no', or 'haan' verbatim. "
-        "If there is no intelligible speech, output an empty string."
+        "Preserve dish names, prices, numbers, and confirmation words like 'yes', 'ok', 'no', or 'haan' verbatim. "
+        "If the clip is silence, background noise, a non-speech tone, or unintelligible, output an empty string."
     )
     contents = [
         types.Content(
@@ -106,7 +131,41 @@ def transcribe_audio_with_gemini(
         )
     ]
     config = types.GenerateContentConfig(temperature=0.0, max_output_tokens=200)
-    resp, _ = _generate_with_backoff(_create_genai_client(), contents=contents, config=config, max_retries=1)
+    try:
+        resp, _ = _generate_with_backoff(_create_genai_client(), contents=contents, config=config, max_retries=1)
+    except QuotaExhaustedError:
+        logger.warning("Gemini voice transcription quota/rate limit (mime=%s, bytes=%d)", clean_mime, len(audio_bytes))
+        raise
+    except LLMTimeoutError:
+        logger.warning("Gemini voice transcription timed out (mime=%s, bytes=%d)", clean_mime, len(audio_bytes))
+        raise
+    except Exception as exc:
+        err_code = getattr(exc, "code", None)
+        summary = _safe_error_summary(exc)
+        low = summary.lower()
+        logger.warning(
+            "Gemini voice transcription failed (type=%s, code=%s, mime=%s, bytes=%d, detail=%s)",
+            type(exc).__name__,
+            err_code,
+            clean_mime,
+            len(audio_bytes),
+            summary,
+        )
+        if err_code == 400 or "400" in summary or "invalid_argument" in low or "unable to process" in low:
+            raise VoiceInputError(
+                "Could not decode that audio clip. Speak clearly for 1–2 seconds and try again.",
+                status_code=400,
+            ) from exc
+        if err_code in (401, 403) or "permission_denied" in low or "api_key" in low or "unauthenticated" in low:
+            raise VoiceTranscriptionError(
+                "Voice transcription service credentials rejected by Gemini.",
+                status_code=503,
+            ) from exc
+        raise VoiceTranscriptionError(
+            "Voice transcription service is temporarily unavailable. Please try again or type your request.",
+            status_code=502,
+        ) from exc
+
     candidates = getattr(resp, "candidates", None) or []
     if not candidates or not getattr(candidates[0], "content", None):
         return ""
@@ -570,7 +629,10 @@ def run_agent_turn(
             args = dict(fc.args) if fc.args else {}
             t0 = time.perf_counter()
             outcome = _gate_order(user, fc.name, args, message, turn_start) or _execute_tool(user, fc.name, args)
-            receipt = _safety_receipt(user, fc.name, outcome) or receipt
+            if fc.name == "place_order" and outcome.get("ok"):
+                receipt = ""
+            else:
+                receipt = _safety_receipt(user, fc.name, outcome) or receipt
             tool_ms = round((time.perf_counter() - t0) * 1000, 1)
             tool_trace.append(
                 {
@@ -715,7 +777,10 @@ async def stream_agent_turn(
                 yield f"event: tool_call\ndata: {json.dumps({'tool': fc.name, 'args': safe_args, 'via_mcp': fc.name in MCP_TOOL_NAMES})}\n\n"
                 t0 = time.perf_counter()
                 outcome = _gate_order(user, fc.name, args, message, turn_start) or await _execute_tool_async(user, fc.name, args)
-                receipt = _safety_receipt(user, fc.name, outcome) or receipt
+                if fc.name == "place_order" and outcome.get("ok"):
+                    receipt = ""
+                else:
+                    receipt = _safety_receipt(user, fc.name, outcome) or receipt
                 tool_ms = round((time.perf_counter() - t0) * 1000, 1)
                 trace_item = {
                     "tool": fc.name,
