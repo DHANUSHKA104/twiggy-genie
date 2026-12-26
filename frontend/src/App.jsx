@@ -47,6 +47,14 @@ export default function App() {
   // Live commerce state
   const [restaurants, setRestaurants] = useState([])
   const [filteredUnsafeCount, setFilteredUnsafeCount] = useState(0)
+  const [catalogMeta, setCatalogMeta] = useState({
+    unavailableItems: [],
+    searchNotice: null,
+    availableCuisinesInCity: [],
+    cuisineAvailableCities: [],
+    availabilityMessage: null,
+  })
+  const [catalogError, setCatalogError] = useState(null)
   const [loadingCatalog, setLoadingCatalog] = useState(true)
   const [cart, setCart] = useState({ items: [], item_count: 0, total_amount: 0 })
   const [orders, setOrders] = useState([])
@@ -78,6 +86,7 @@ export default function App() {
 
   const fetchCatalog = async (filters = {}, currentUser = user, currentGuest = guestProfile) => {
     setLoadingCatalog(true)
+    setCatalogError(null)
     try {
       const prof = currentUser || currentGuest
       const params = {
@@ -102,8 +111,17 @@ export default function App() {
 
       setRestaurants(data.restaurants || [])
       setFilteredUnsafeCount(data.filtered_unsafe_dishes || 0)
+      setCatalogMeta({
+        unavailableItems: data.unavailable_items || [],
+        searchNotice: data.search_notice || null,
+        availableCuisinesInCity: data.available_cuisines_in_city || [],
+        cuisineAvailableCities: data.cuisine_available_cities || [],
+        availabilityMessage: data.availability_message || null,
+      })
     } catch (err) {
-      setBanner({ type: 'error', text: err.response?.data?.detail || 'Could not load kitchens' })
+      const msg = err.response?.data?.detail || 'Could not load kitchens'
+      setCatalogError(msg)
+      setBanner({ type: 'error', text: msg })
     } finally {
       setLoadingCatalog(false)
     }
@@ -370,12 +388,12 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FAF7F2]">
+    <div className="min-h-screen flex flex-col bg-[#FAF7F2] overflow-x-hidden">
       {/* Appetizing Food-First Navigation Header */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E7DFD3]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
           {/* Left: Brand + City Selector + Dietary Pill */}
-          <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex items-center gap-2 sm:gap-3 flex-wrap min-w-0">
             <button
               type="button"
               onClick={() => setPage('home')}
@@ -392,7 +410,7 @@ export default function App() {
               </div>
             </button>
 
-            <div className="hidden sm:flex items-center gap-1.5 bg-[#FAF7F2] border border-[#E7DFD3] rounded-xl px-2.5 py-1.5 text-xs">
+            <div className="flex items-center gap-1.5 bg-[#FAF7F2] border border-[#E7DFD3] rounded-xl px-2.5 py-1.5 text-xs">
               <MapPin className="w-3.5 h-3.5 text-[#C2410C]" />
               <select
                 value={activeProfile.city}
@@ -534,6 +552,7 @@ export default function App() {
             city={activeProfile.city}
             profile={activeProfile}
             restaurants={restaurants}
+            availableCuisinesInCity={catalogMeta.availableCuisinesInCity}
             preferences={preferences}
             loading={loadingCatalog}
             onSelectCategory={(cuisine) => {
@@ -564,12 +583,19 @@ export default function App() {
             profile={activeProfile}
             restaurants={restaurants}
             filteredUnsafeCount={filteredUnsafeCount}
+            searchNotice={catalogMeta.searchNotice}
+            unavailableItems={catalogMeta.unavailableItems}
+            availabilityMessage={catalogMeta.availabilityMessage}
+            cuisineAvailableCities={catalogMeta.cuisineAvailableCities}
+            catalogError={catalogError}
             loading={loadingCatalog}
             activeFilters={discoveryFilters}
             onSearch={(filters) => {
               setDiscoveryFilters(filters)
               fetchCatalog(filters)
             }}
+            onRetry={() => fetchCatalog(discoveryFilters)}
+            onSwitchCity={(nextCity) => handleCityChange(nextCity)}
             onOpenRestaurant={(rid) => {
               setSelectedRestaurantId(rid)
               setPage('menu')

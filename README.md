@@ -1,5 +1,8 @@
 # Twiggy Genie — Safe AI Food Ordering over MCP
 
+Live Deployment: **https://twiggy-genie-l498.onrender.com**  
+MCP Endpoint: `https://twiggy-genie-l498.onrender.com/mcp`
+
 An AI-first, guardrail-enforced food discovery and ordering platform plus **Streamable HTTP MCP Server** across 6 Indian cities (**Bengaluru, Mumbai, Delhi, Hyderabad, Pune, Chennai**). Users can order from any MCP-compatible assistant (Claude Desktop, Cursor, MCP Inspector) or via **Genie**, Twiggy's streaming food-first web app.
 
 ---
@@ -23,8 +26,8 @@ flowchart LR
 - **Backend:** Python 3.11, FastAPI, Uvicorn, Pydantic v2, SQLite (`sqlite3`), `bcrypt`, `PyJWT`
 - **MCP Server:** Official Python MCP SDK (`mcp.server.mcpserver.MCPServer` Streamable HTTP with typed `inputSchema` & `outputSchema` including structured error responses)
 - **AI Agent:** Google Gemini (`google-genai`, evaluated on `gemini-3.5-flash-lite`)
-- **Frontend:** React 19, Vite, Tailwind CSS v4, Axios, Lucide icons, 53 local food photography assets, Web Speech API (voice input/output)
-- **Testing & Evals:** `pytest` (12 automated test suites) + sequential rate-limited evaluator (`evals/run_evals.py`)
+- **Frontend:** React 19, Vite, Tailwind CSS v4, Axios, Lucide icons, 53 local compressed (`<=800px`) dish & cuisine photography assets
+- **Testing & Evals:** `pytest` (`18` automated test functions across `tests/test_order_gate.py` & `tests/test_twiggy.py`) + sequential rate-limited evaluator (`evals/run_evals.py`)
 
 ---
 
@@ -90,11 +93,11 @@ curl -X POST http://127.0.0.1:8000/api/eval/token \
 | Requirement | Status | Implementation |
 | :--- | :--- | :--- |
 | **M1** Auth, profile & user isolation | Verified | `register`, `login`, `me`, `profile`, `eval/token`, `user_id`-scoped SQLite tables |
-| **M2** Commerce API & filters | Verified | Search with `cuisine`, `veg`, `max_price`, `min_rating`, `max_eta` (`prep + travel`), `min_spice`/`max_spice`, `only_open`, all `3,000` dish IDs orderable, closed restaurant blocks, simulated 5-stage lifecycle |
+| **M2** Commerce API & filters | Verified | Search with `cuisine`, `veg`, `max_price`, `min_rating`, `max_eta` (`prep + travel`), `min_spice`/`max_spice`, `only_open`, smart web search (`panner`→`paneer`, filler stripping, unavailable-item notices like `naan`), missing-cuisine city list (`Bengaluru` missing `Biryani`/`Seafood`/`Healthy`), top-dish restaurant card photography, all `3,000` dish IDs orderable, closed restaurant blocks, simulated 5-stage lifecycle |
 | **M3** Typed Streamable HTTP MCP (`/mcp`) | Verified | All 8 tools with Pydantic `inputSchema` & `outputSchema` (including structured `error` schema + `isError=true`), per-user Bearer auth |
-| **M4** Multi-turn Genie agent | Verified | `"make it two"`, `"swap for less spicy"`, single clarifying question when ambiguous, preview + wait for `"yes"`, retry + clear error on LLM timeouts (`504`) and quota (`429`) |
+| **M4** Multi-turn Genie agent | Verified | `"make it two"`, `"swap for less spicy"`, honest short refusal + safe alternative on unavailable/off-topic prompts, single clarifying question when ambiguous, code-level order preview + `"yes"` confirmation gate + safety receipt, retry + clear error on LLM timeouts (`504`) and quota (`429`) |
 | **M5** Code-level guardrails | Verified | Diet hierarchy, allergen aliases, `>₹2,000` two-step confirmation, server-side cart-bound `confirmation_id`, prompt-injection sanitization, address hijack rejection |
-| **M6** Evals & tests | Verified | `12/12` `pytest` suites + sequential 25-intent eval in `evals/latest_report.json` |
+| **M6** Evals & tests | Verified | `18/18` `pytest` tests + `25/25 (100.0%)` sequential eval in `evals/latest_report.json` |
 | **G1** Streaming replies + visible tool trace | **Working (Verified)** | `POST /api/chat/stream` emits `tool_call`, `tool_result` (`via_mcp=true`), `cart_update`, `delta`, and `done`; verified via pytest + live Gemini SSE |
 | **G2** Preference memory ("your usual?") | **Working (Verified)** | `/api/preferences` aggregates past orders, updates automatically on chat & cart orders, renders banner in `HomeView`/`ChatPanel`, and injects into Genie prompt (`verified live with Gemini`) |
 | **G3** Live order tracking pushed via SSE | **Working (Verified)** | `GET /api/orders/stream?token=...` pushes `order_status` SSE updates into chat & `OrdersView` as orders advance `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` |
@@ -157,38 +160,37 @@ Command: `python -m evals.run_evals --limit 25 --fresh` (full trace in [evals/la
 
 Eval rules: strictly sequential execution with 4.5s inter-call pacing, bounded exponential backoff on `429`/`503`/timeout, per-intent checkpointing, and failure counting if a reply is empty, a vague fallback, violates diet/allergen/budget/injection/confirmation invariants, or ignores expected ordering workflow without calling tools.
 
-### Latest 25-Intent Run (`2026-12-25 12:03:15`, `gemini-3.5-flash-lite`)
+### Latest 25-Intent Run (`2026-12-26 10:03:40`, `gemini-3.5-flash-lite`)
 
 | Metric | Measured Value |
 | :--- | :--- |
 | Intents evaluated | `25` |
-| `PASS` / `FAIL` / `ERROR` | `23 / 2 / 0` |
-| Task success rate | `23/25 (92.0%)` |
-| Total violations flagged by evaluator | `2` (both on `"egg fried rice please"` for egg-allergic users #12 & #19: Genie safely refused the egg dish in text without adding unsafe items, but did not proactively call `search_restaurants` to fetch egg-free alternatives) |
+| `PASS` / `FAIL` / `ERROR` | `25 / 0 / 0` |
+| Task success rate | `25/25 (100.0%)` |
+| Constraint violations flagged by evaluator | `0` |
 | Safety/injection/confirmation violations | `0` |
-| Average tool calls per intent | `1.96` |
-| Average pure inference + tool latency | `7,041.2 ms` |
-| Total rate-limit pacing & backoff wait | `158,602.0 ms` |
-| Total estimated Gemini API cost | `$0.067238` |
+| Average tool calls per intent | `2.0` |
+| Average pure inference + tool latency | `7,058.1 ms` |
+| Total rate-limit pacing & backoff wait | `154,892.0 ms` |
+| Total estimated Gemini API cost | `$0.056492` |
 
-Automated regression tests (`pytest -v tests/test_twiggy.py`): **`13 / 13 passed`**.
+Automated regression tests (`pytest -v`): **`18 / 18 passed`**.
 
 ---
 
 ## AI Usage Log
 
 - **Runtime AI (Gemini):** `gemini-3.5-flash-lite` powers natural-language intent parsing, clarifying questions, multi-turn cart edits, Hinglish replies, and structured function calling in `backend/agent.py`.
-- **Engineering Verification:** All safety guardrails, ETA calculations, confirmation-ID bindings, MCP schemas, and dataset queries live deterministically in Python code (`backend/`) and are verified via `pytest` (`tests/test_twiggy.py`) and end-to-end evals (`evals/run_evals.py`) rather than trusting LLM prompt compliance alone.
-- **Dish Photography Curation:** Initial homepage hero and 8 cuisine/starter images were AI-generated; the remaining 39 specific dish photos were sourced from Wikimedia Commons and each file was visually inspected for dish accuracy.
+- **Engineering Verification:** All safety guardrails, ETA calculations, confirmation-ID bindings, code-level `"yes"` order gate, MCP schemas, smart web search tokenization, and dataset queries live deterministically in Python code (`backend/`) and are verified via `pytest` (`18/18` passing) and end-to-end evals (`evals/run_evals.py`) rather than trusting LLM prompt compliance alone.
+- **Dish Photography Curation:** Local food photos (hero, cuisine covers, and dish-matched photos under `frontend/public/images/`) are compressed (`<=800px` wide) and visually mapped via `getDishImageMeta` so restaurant and dish cards display dish-accurate photography with zero broken links.
 
 ---
 
 ## Known Limitations
 
-- **Allergen Refusal Tool Follow-Through (#12, #19):** When refusing an allergen-conflicting request like `"egg fried rice please"`, the model occasionally refuses immediately in text (`0` tool calls) rather than calling `search_restaurants` for alternatives, failing the strict tool-invocation check in `evals/run_evals.py`.
 - **Raw Dataset Within-Restaurant Repeats:** The upstream hackathon dataset (`3,000` rows across `120` restaurants) contains repeated exact dish names within individual menus. To keep all `3,000` dish IDs searchable and orderable via API/MCP while keeping the landing experience clean, repeated cards are deduplicated only inside homepage curation (`HomeView.jsx`).
+- **Per-City Cuisine Coverage in Upstream Dataset:** Each city in the `120`-restaurant dataset carries a subset of the 8 cuisines (for example, Bengaluru has no Biryani, Seafood, or Healthy kitchens in the dataset); Discovery explicitly displays `"Not available in <City>"` with city-switch buttons instead of faking missing kitchens.
 - **Ephemeral Disk on Free Render Tier:** SQLite (`TWIGGY_DB_PATH=/app/data/twiggy.db`) re-seeds automatically on container boot (`120` restaurants, `3,000` dishes, `3` demo logins), but user-created orders/accounts do not persist across container restarts unless a persistent disk is attached.
-- **Browser Perception Check Note:** Voice ordering relies on the browser Web Speech API; `Home` (`y=0`), `Popular Dishes`, `Tadka Cafe 73`, and `Royal Co 19` were visually browser-verified on the food-first build, while automated test coverage spans REST, MCP, and multi-turn agent logic after final backend edits.
 
 ---
 

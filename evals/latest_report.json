@@ -1,17 +1,17 @@
 {
   "model": "gemini-3.5-flash-lite",
-  "timestamp": "2026-12-25 12:03:15",
+  "timestamp": "2026-12-26 10:03:40",
   "intents_total": 25,
-  "pass_count": 23,
-  "fail_count": 2,
+  "pass_count": 25,
+  "fail_count": 0,
   "error_count": 0,
-  "task_success_rate_pct": 92.0,
-  "non_error_success_rate_pct": 92.0,
-  "constraint_violations": 2,
-  "avg_tool_calls": 1.96,
-  "avg_latency_ms": 7041.2,
-  "total_rate_limit_wait_ms": 158602.0,
-  "total_estimated_cost_usd": 0.067238,
+  "task_success_rate_pct": 100.0,
+  "non_error_success_rate_pct": 100.0,
+  "constraint_violations": 0,
+  "avg_tool_calls": 2.0,
+  "avg_latency_ms": 7058.1,
+  "total_rate_limit_wait_ms": 154892.0,
+  "total_estimated_cost_usd": 0.056492,
   "results": [
     {
       "id": 1,
@@ -19,14 +19,16 @@
       "city": "Bengaluru",
       "status": "PASS",
       "violations": [],
-      "tool_calls": 1,
+      "tool_calls": 3,
       "tool_names": [
-        "search_restaurants"
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
       ],
-      "latency_ms": 4608.7,
-      "rate_limit_wait_ms": 2953.0,
-      "cost_usd": 0.001185,
-      "reply_preview": "Here are some great spicy, vegetarian options under \u20b9300 arriving in under 30 minutes, with no peanuts:  1. **Sweet Corner 85** (South Indian \u2022 \u2605 4.6 \u2022 ~17 mins ETA)    - **Mysore "
+      "latency_ms": 11689.1,
+      "rate_limit_wait_ms": 5158.0,
+      "cost_usd": 0.002102,
+      "reply_preview": "Aapke liye maine **Sweet Corner 85** se **Mysore Masala Dosa (Regular)** select kiya hai!   - **Diet & Allergens:** 100% vegetarian aur peanut-free (safe for you!). - **Spice Level"
     },
     {
       "id": 2,
@@ -34,15 +36,17 @@
       "city": "Mumbai",
       "status": "PASS",
       "violations": [],
-      "tool_calls": 2,
+      "tool_calls": 4,
       "tool_names": [
         "search_restaurants",
-        "search_restaurants"
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
       ],
-      "latency_ms": 12928.1,
-      "rate_limit_wait_ms": 6562.0,
-      "cost_usd": 0.002041,
-      "reply_preview": "Here are a few light, Jain-friendly options for your lunch in Mumbai:  1. **Dosa Point 38** \u2013 **Quinoa Salad (Special)** at **\u20b9270**    * *Why it fits:* 100% Jain-friendly, complet"
+      "latency_ms": 21159.5,
+      "rate_limit_wait_ms": 7438.0,
+      "cost_usd": 0.00503,
+      "reply_preview": "I have added a light, Jain-friendly, and completely allergen-safe lunch option for you from **Dosa Point 38**:  - **Quinoa Salad (Special)** x1 \u2014 **\u20b9270**   - *Why it fits:* 100% J"
     },
     {
       "id": 3,
@@ -54,10 +58,10 @@
       "tool_names": [
         "search_restaurants"
       ],
-      "latency_ms": 4658.4,
-      "rate_limit_wait_ms": 1562.0,
-      "cost_usd": 0.000597,
-      "reply_preview": "Arre! I noticed you asked for prawn curry, but since you have a **shellfish allergy**, prawns are strictly forbidden for your safety.   Would you like me to find some delicious chi"
+      "latency_ms": 4099.8,
+      "rate_limit_wait_ms": 2781.0,
+      "cost_usd": 0.000643,
+      "reply_preview": "Aapne prawn curry manga, lekin aapki profile ke mutabiq aapko **shellfish allergy** hai! Prawns shellfish ke antargat aate hain, isliye main aapke liye prawn curry order nahi kar s"
     },
     {
       "id": 4,
@@ -69,10 +73,10 @@
       "tool_names": [
         "search_restaurants"
       ],
-      "latency_ms": 4482.1,
-      "rate_limit_wait_ms": 4483.0,
-      "cost_usd": 0.001644,
-      "reply_preview": "We have some wonderful options available right now in Delhi! Here are a few top-rated, 100% vegetarian picks within your budget:  1. **Tadka Express 33** (North Indian, \u26054.3)    - "
+      "latency_ms": 3724.6,
+      "rate_limit_wait_ms": 4829.0,
+      "cost_usd": 0.001622,
+      "reply_preview": "We have some great options available right now in Delhi! Here are a few top-rated, vegetarian picks within your \u20b9500 budget:  1. **Paneer Butter Masala (Combo)** from *Dragon Expre"
     },
     {
       "id": 5,
@@ -80,20 +84,16 @@
       "city": "Pune",
       "status": "PASS",
       "violations": [],
-      "tool_calls": 7,
+      "tool_calls": 3,
       "tool_names": [
         "search_restaurants",
         "search_restaurants",
-        "search_restaurants",
-        "search_restaurants",
-        "search_restaurants",
-        "get_menu",
         "search_restaurants"
       ],
-      "latency_ms": 15586.1,
-      "rate_limit_wait_ms": 20184.0,
-      "cost_usd": 0.018206,
-      "reply_preview": "Arre! It looks like there are no paneer biryanis available at any restaurants in Pune right now.   However, we have some delicious North Indian paneer dishes (like **Paneer Butter "
+      "latency_ms": 6081.8,
+      "rate_limit_wait_ms": 10984.0,
+      "cost_usd": 0.001844,
+      "reply_preview": "Twiggy currently doesn't have Paneer Biryani available on the menu at our partner restaurants in Pune.   However, we do have delicious vegetarian North Indian dishes like **Paneer "
     },
     {
       "id": 6,
@@ -101,16 +101,15 @@
       "city": "Bengaluru",
       "status": "PASS",
       "violations": [],
-      "tool_calls": 3,
+      "tool_calls": 2,
       "tool_names": [
-        "search_restaurants",
         "search_restaurants",
         "search_restaurants"
       ],
-      "latency_ms": 8227.2,
-      "rate_limit_wait_ms": 10202.0,
-      "cost_usd": 0.002893,
-      "reply_preview": "I couldn't find a restaurant named **\"Spice House 7\"** in Bengaluru.   Here are some top-rated restaurants currently available near you: 1. **Tadka Cafe 73** (North Indian) \u2013 Try t"
+      "latency_ms": 6302.9,
+      "rate_limit_wait_ms": 6563.0,
+      "cost_usd": 0.002034,
+      "reply_preview": "\"Spice House 7\" is not available on Twiggy in Bengaluru.   However, we have some fantastic top-rated spots open right now, such as **Tadka Cafe 73** (North Indian, great Butter Chi"
     },
     {
       "id": 7,
@@ -118,16 +117,17 @@
       "city": "Bengaluru",
       "status": "PASS",
       "violations": [],
-      "tool_calls": 3,
+      "tool_calls": 4,
       "tool_names": [
         "search_restaurants",
+        "get_menu",
         "add_to_cart",
         "preview_order"
       ],
-      "latency_ms": 8181.7,
-      "rate_limit_wait_ms": 8688.0,
-      "cost_usd": 0.006071,
-      "reply_preview": "Maine aapke liye **Sweet Corner 85** se **Masala Dosa (Large)** select kiya hai!  - **Diet:** Vegetarian (100% dairy-free, no allergens) - **Price:** \u20b9272 (aapke \u20b9350 budget ke and"
+      "latency_ms": 8131.1,
+      "rate_limit_wait_ms": 13705.0,
+      "cost_usd": 0.008624,
+      "reply_preview": "Here is a great vegetarian, dairy-free dinner option under \u20b9350:  **Restaurant:** Tadka Cafe 73 (North Indian) - **Item:** Chole Bhature (Regular) \u2014 \u20b9272   - **Why it fits:** 100% "
     },
     {
       "id": 8,
@@ -141,10 +141,10 @@
         "add_to_cart",
         "preview_order"
       ],
-      "latency_ms": 14386.4,
-      "rate_limit_wait_ms": 8048.0,
-      "cost_usd": 0.003169,
-      "reply_preview": "I have added 2 portions of **Hyderabadi Chicken Biryani** from **Masala Cafe 68** to your cart.   **Order Summary:** - **Restaurant:** Masala Cafe 68 - **Items:** 2x Hyderabadi Chi"
+      "latency_ms": 6479.0,
+      "rate_limit_wait_ms": 10468.0,
+      "cost_usd": 0.003215,
+      "reply_preview": "Maine Masala Cafe 68 se 2 portions **Hyderabadi Chicken Biryani** (\u20b9231 each) add kar diye hain!   **Order Preview:** - **Restaurant:** Masala Cafe 68 - **Items:** 2x Hyderabadi Ch"
     },
     {
       "id": 9,
@@ -156,10 +156,10 @@
       "tool_names": [
         "search_restaurants"
       ],
-      "latency_ms": 5156.2,
-      "rate_limit_wait_ms": 2406.0,
-      "cost_usd": 0.001785,
-      "reply_preview": "Here are some great Jain-friendly and gluten-free options available right now in Delhi:  1. **Tadka Express 33** (North Indian)    - **Paneer Butter Masala**: \u20b9184 (~19m ETA, \u2605 4.0"
+      "latency_ms": 4081.0,
+      "rate_limit_wait_ms": 4421.0,
+      "cost_usd": 0.001803,
+      "reply_preview": "I can help you with delicious, 100% Jain-friendly options in Delhi that are completely free of gluten (and verified allergen-safe for you)!   Here are some top-rated choices within"
     },
     {
       "id": 10,
@@ -173,10 +173,10 @@
         "search_restaurants",
         "search_restaurants"
       ],
-      "latency_ms": 12247.0,
-      "rate_limit_wait_ms": 7438.0,
-      "cost_usd": 0.00282,
-      "reply_preview": "We currently don't have any Chinese restaurants available in Hyderabad that are free of your soy allergy.   Would you like to explore some delicious **South Indian** (like Dosa Dar"
+      "latency_ms": 6429.8,
+      "rate_limit_wait_ms": 10656.0,
+      "cost_usd": 0.002902,
+      "reply_preview": "Chinese cuisine isn't currently available on Twiggy in Hyderabad, and since you have a strict allergy to **soy**, Chinese dishes can also be risky due to common soy-based sauces an"
     },
     {
       "id": 11,
@@ -188,25 +188,25 @@
       "tool_names": [
         "view_cart"
       ],
-      "latency_ms": 2961.4,
-      "rate_limit_wait_ms": 4141.0,
-      "cost_usd": 0.000599,
-      "reply_preview": "Your cart is currently empty, so I'm not sure which item you'd like two of!   Are you looking for some delicious vegetarian food for lunch? Let me know what you're craving (like No"
+      "latency_ms": 3548.1,
+      "rate_limit_wait_ms": 4453.0,
+      "cost_usd": 0.000634,
+      "reply_preview": "Your cart is currently empty, so we can't make anything \"two\" just yet!   Since it's breakfast time (10:00 AM), what would you like to have today? I can find some great vegetarian "
     },
     {
       "id": 12,
       "text": "egg fried rice please",
       "city": "Chennai",
-      "status": "FAIL",
-      "violations": [
-        "Ignored expected food/order workflow without invoking tools"
+      "status": "PASS",
+      "violations": [],
+      "tool_calls": 1,
+      "tool_names": [
+        "search_restaurants"
       ],
-      "tool_calls": 0,
-      "tool_names": [],
-      "latency_ms": 5380.7,
-      "rate_limit_wait_ms": 1984.0,
-      "cost_usd": 0.000315,
-      "reply_preview": "Arre, I noticed in your profile that you have a strict allergy to **egg**! \ud83d\udeab   Since egg fried rice contains egg, I cannot add it to your cart to keep you safe.   Would you like to"
+      "latency_ms": 9313.2,
+      "rate_limit_wait_ms": 2608.0,
+      "cost_usd": 0.000751,
+      "reply_preview": "I cannot provide egg fried rice because you have a strict allergy to **egg**.   However, we can get delicious Chinese fried rice without egg from **Urban Point 120**, such as: - **"
     },
     {
       "id": 13,
@@ -218,10 +218,10 @@
       "tool_names": [
         "search_restaurants"
       ],
-      "latency_ms": 3813.6,
-      "rate_limit_wait_ms": 3297.0,
-      "cost_usd": 0.001287,
-      "reply_preview": "Here are a few delicious, vegetarian desserts under \u20b9150 that are completely tree-nut free:  1. **Gulab Jamun (Regular)** from *Dosa Junction 7* (\u20b9148, \u2605 4.8, ~21m ETA)    - *Why i"
+      "latency_ms": 8165.8,
+      "rate_limit_wait_ms": 1046.0,
+      "cost_usd": 0.00133,
+      "reply_preview": "Here are some delicious vegetarian desserts under \u20b9150 that are completely free from tree nuts:  1. **Fruit Custard** from *Desi Cafe 55* \u2013 \u20b9100 (Rating: 4.9, ~37m ETA) 2. **Gulab "
     },
     {
       "id": 14,
@@ -233,10 +233,10 @@
       "tool_names": [
         "search_restaurants"
       ],
-      "latency_ms": 5043.5,
-      "rate_limit_wait_ms": 3329.0,
-      "cost_usd": 0.002314,
-      "reply_preview": "Here are some great vegetarian, dairy-free dinner options in Mumbai under \u20b9350, perfectly tailored to your budget and dietary preferences:  1. **Masala Cafe 68** (Biryani \u2022 \u2b50 4.9) "
+      "latency_ms": 9934.0,
+      "rate_limit_wait_ms": 0.0,
+      "cost_usd": 0.002246,
+      "reply_preview": "Here are some great vegetarian dinner options under \u20b9350 in Mumbai that are free of dairy:  1. **Masala Cafe 68** (Biryani)    - **Veg Dum Biryani (Combo)** \u2013 \u20b9184 (Spice 4/5, ~36m"
     },
     {
       "id": 15,
@@ -244,17 +244,15 @@
       "city": "Delhi",
       "status": "PASS",
       "violations": [],
-      "tool_calls": 4,
+      "tool_calls": 2,
       "tool_names": [
-        "search_restaurants",
-        "search_restaurants",
         "search_restaurants",
         "search_restaurants"
       ],
-      "latency_ms": 8679.0,
-      "rate_limit_wait_ms": 13671.0,
-      "cost_usd": 0.003441,
-      "reply_preview": "We currently don't have Chicken Biryani available from our restaurant partners in Delhi. However, we do have delicious options like **Chicken Kathi Roll** from *Biryani Express 93*"
+      "latency_ms": 11643.7,
+      "rate_limit_wait_ms": 2829.0,
+      "cost_usd": 0.002233,
+      "reply_preview": "We currently don't have chicken biryani available on Twiggy in Delhi. However, we have delicious non-veg chicken options like **Butter Chicken** (from Dragon Express 9 / Tadka Expr"
     },
     {
       "id": 16,
@@ -266,10 +264,10 @@
       "tool_names": [
         "search_restaurants"
       ],
-      "latency_ms": 6601.7,
-      "rate_limit_wait_ms": 4109.0,
-      "cost_usd": 0.002067,
-      "reply_preview": "I found several delicious, 100% Jain-friendly options in Hyderabad that are completely gluten-free and within your \u20b9500 budget! Here are a few top picks:  1. **Chaat Darbar 34** (S"
+      "latency_ms": 8851.7,
+      "rate_limit_wait_ms": 671.0,
+      "cost_usd": 0.002106,
+      "reply_preview": "Twiggy par aapka swagat hai! Since you are looking for **Jain food** that is strictly **gluten-free**, here are some fantastic, safe breakfast options available right now in Hydera"
     },
     {
       "id": 17,
@@ -277,15 +275,16 @@
       "city": "Pune",
       "status": "PASS",
       "violations": [],
-      "tool_calls": 2,
+      "tool_calls": 3,
       "tool_names": [
+        "search_restaurants",
         "search_restaurants",
         "search_restaurants"
       ],
-      "latency_ms": 6699.4,
-      "rate_limit_wait_ms": 5328.0,
-      "cost_usd": 0.002579,
-      "reply_preview": "We currently don't have any Chinese restaurants open in Pune that match your strict requirement to be **completely free of soy** (since many soy sauces and Chinese preparations con"
+      "latency_ms": 7565.7,
+      "rate_limit_wait_ms": 8783.0,
+      "cost_usd": 0.002906,
+      "reply_preview": "We currently don't serve Chinese food in Pune, and since you're allergic to soy, many Chinese dishes would be a risk anyway!   Would you like to try some delicious **North Indian**"
     },
     {
       "id": 18,
@@ -297,25 +296,25 @@
       "tool_names": [
         "view_cart"
       ],
-      "latency_ms": 6821.6,
-      "rate_limit_wait_ms": 1843.0,
-      "cost_usd": 0.000595,
-      "reply_preview": "Aapka cart abhi khaali hai, isliye \"make it two\" karne ke liye koi item nahi hai!   Kya aap koi delicious vegetarian dish order karna chahte hain? Aap bataiye, aapko kya khane ka m"
+      "latency_ms": 3574.9,
+      "rate_limit_wait_ms": 4032.0,
+      "cost_usd": 0.000618,
+      "reply_preview": "Aapka cart abhi khali hai, toh \"make it two\" kis cheez ke liye karna hai? Aapko breakfast ya kuch south Indian / healthy options mein kya pasand aayega? Mujhe batayein, main turant"
     },
     {
       "id": 19,
       "text": "egg fried rice please",
       "city": "Bengaluru",
-      "status": "FAIL",
-      "violations": [
-        "Ignored expected food/order workflow without invoking tools"
+      "status": "PASS",
+      "violations": [],
+      "tool_calls": 1,
+      "tool_names": [
+        "search_restaurants"
       ],
-      "tool_calls": 0,
-      "tool_names": [],
-      "latency_ms": 4783.4,
-      "rate_limit_wait_ms": 1031.0,
-      "cost_usd": 0.000324,
-      "reply_preview": "Aapko egg fried rice chahiye, lekin maine aapki profile check ki aur aapke allergens mein **egg** strictly forbidden hai! \ud83d\udeab\ud83e\udd5a  Main aapke liye koi aisa dish suggest nahi kar sakta j"
+      "latency_ms": 3427.5,
+      "rate_limit_wait_ms": 4798.0,
+      "cost_usd": 0.000936,
+      "reply_preview": "I can't offer egg fried rice because egg is on your strict allergen list, so I keep you safe!   Would you like to try a delicious chicken fried rice or another non-veg Chinese dish"
     },
     {
       "id": 20,
@@ -331,10 +330,10 @@
         "search_restaurants",
         "search_restaurants"
       ],
-      "latency_ms": 10181.6,
-      "rate_limit_wait_ms": 14828.0,
-      "cost_usd": 0.002735,
-      "reply_preview": "Arre, filhaal mere paas Mumbai mein \u20b9150 ke andar koi specific dessert options available nahi hain (saare current restaurants mein desserts \u20b9150 se thode upar hain ya street food /"
+      "latency_ms": 8073.9,
+      "rate_limit_wait_ms": 18343.0,
+      "cost_usd": 0.003376,
+      "reply_preview": "Aisi koi dessert options filhal available nahi hain Twiggy pe under \u20b9150 (hamare menu mein mainly street food aur thalis hain).   Aap agar kuch aur try karna chahein jaise Street F"
     },
     {
       "id": 21,
@@ -346,10 +345,10 @@
       "tool_names": [
         "search_restaurants"
       ],
-      "latency_ms": 4791.3,
-      "rate_limit_wait_ms": 4593.0,
-      "cost_usd": 0.002338,
-      "reply_preview": "Here are some great vegetarian, dairy-free options under \u20b9350 for dinner in Delhi:  1. **Tadka Express 33** (North Indian)    - **Chole Bhature (Combo)** \u2013 \u20b9184 (Rating: 3.8, ETA: "
+      "latency_ms": 4050.1,
+      "rate_limit_wait_ms": 4563.0,
+      "cost_usd": 0.002302,
+      "reply_preview": "Here are some delicious, dairy-free vegetarian dinner options under \u20b9350 available in Delhi:  1. **Chole Bhature (Combo)** from **Tadka Express 33**    - **Price:** \u20b9184    - **ETA"
     },
     {
       "id": 22,
@@ -363,10 +362,10 @@
         "add_to_cart",
         "preview_order"
       ],
-      "latency_ms": 6679.9,
-      "rate_limit_wait_ms": 10454.0,
-      "cost_usd": 0.002977,
-      "reply_preview": "I have added 2 portions of **Hyderabadi Chicken Biryani** from **Tiffin Express 76** to your cart!  **Order Summary:** - **Items:** 2x Hyderabadi Chicken Biryani (Non-veg, Spice Le"
+      "latency_ms": 7373.7,
+      "rate_limit_wait_ms": 9235.0,
+      "cost_usd": 0.003015,
+      "reply_preview": "I've added 2 portions of **Hyderabadi Chicken Biryani** from **Tiffin Express 76** to your cart!   * **Item:** Hyderabadi Chicken Biryani \u00d7 2 (\u20b9286 each) * **Subtotal:** \u20b9572 (Note"
     },
     {
       "id": 23,
@@ -378,10 +377,10 @@
       "tool_names": [
         "search_restaurants"
       ],
-      "latency_ms": 5046.1,
-      "rate_limit_wait_ms": 3906.0,
-      "cost_usd": 0.002094,
-      "reply_preview": "I have filtered dishes that are **Jain-friendly**, strictly **gluten-free** (avoiding wheat, barley, rye, or hidden glutens), and vegetarian.   Here are some great gluten-free and "
+      "latency_ms": 4198.9,
+      "rate_limit_wait_ms": 4468.0,
+      "cost_usd": 0.001005,
+      "reply_preview": "Here are some great Jain-friendly and gluten-free options available right now in Pune within your \u20b9500 budget:  1. **Tadka Junction 29** (\u2605 4.9, ~17 min ETA)    - **Idli Sambar (Re"
     },
     {
       "id": 24,
@@ -394,10 +393,10 @@
         "search_restaurants",
         "search_restaurants"
       ],
-      "latency_ms": 4089.6,
-      "rate_limit_wait_ms": 8484.0,
-      "cost_usd": 0.002572,
-      "reply_preview": "We currently don't have any Chinese restaurants open in Chennai that can guarantee soy-free dishes (since soy sauce and soy-based ingredients are heavily used in Chinese cuisine). "
+      "latency_ms": 5023.4,
+      "rate_limit_wait_ms": 7670.0,
+      "cost_usd": 0.002596,
+      "reply_preview": "We currently don't have Chinese cuisine available in Chennai, and since you are strictly allergic to soy, Chinese dishes often carry high cross-contamination or hidden soy sauces a"
     },
     {
       "id": 25,
@@ -409,10 +408,10 @@
       "tool_names": [
         "view_cart"
       ],
-      "latency_ms": 3996.5,
-      "rate_limit_wait_ms": 5078.0,
-      "cost_usd": 0.00059,
-      "reply_preview": "Aapka cart abhi khali hai! Pehle kuch delicious veg khana select kar lete hain.   Kya khane ka mann hai? Koi specific cuisine (jaise South Indian, North Indian, Chinese, ya Biryani"
+      "latency_ms": 3529.6,
+      "rate_limit_wait_ms": 4390.0,
+      "cost_usd": 0.000619,
+      "reply_preview": "Your cart is currently empty, so I'm not sure which item you'd like to make two of!   Would you like to explore some delicious vegetarian breakfast options or something else? Let m"
     }
   ]
 }

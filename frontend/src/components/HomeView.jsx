@@ -40,6 +40,7 @@ export default function HomeView({
   city,
   profile,
   restaurants,
+  availableCuisinesInCity = [],
   preferences,
   loading,
   onSelectCategory,
@@ -250,28 +251,39 @@ export default function HomeView({
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
-          {CUISINE_ORDER.map((cuisine) => (
-            <button
-              key={cuisine}
-              type="button"
-              onClick={() => onSelectCategory(cuisine)}
-              className="group text-left rounded-2xl bg-white border border-[#E7DFD3] overflow-hidden shadow-2xs hover:shadow-md hover:-translate-y-0.5 transition"
-            >
-              <div className="aspect-[4/3] overflow-hidden bg-[#F3EDE2]">
-                <img
-                  src={CUISINE_IMAGES[cuisine]}
-                  alt={`${cuisine} dishes`}
-                  onError={(e) => {
-                    e.currentTarget.src = FALLBACK_FOOD_SVG
-                  }}
-                  className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                />
-              </div>
-              <div className="p-2.5 text-center">
-                <div className="text-xs font-bold text-stone-900 truncate">{cuisine}</div>
-              </div>
-            </button>
-          ))}
+          {CUISINE_ORDER.map((cuisine) => {
+            const inCity =
+              availableCuisinesInCity.length === 0 || availableCuisinesInCity.includes(cuisine)
+            return (
+              <button
+                key={cuisine}
+                type="button"
+                onClick={() => onSelectCategory(cuisine)}
+                className={`group text-left rounded-2xl bg-white border border-[#E7DFD3] overflow-hidden shadow-2xs hover:shadow-md hover:-translate-y-0.5 transition ${
+                  inCity ? '' : 'opacity-80'
+                }`}
+              >
+                <div className="aspect-[4/3] overflow-hidden bg-[#F3EDE2]">
+                  <img
+                    src={CUISINE_IMAGES[cuisine]}
+                    alt={`${cuisine} dishes`}
+                    onError={(e) => {
+                      e.currentTarget.src = FALLBACK_FOOD_SVG
+                    }}
+                    className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                  />
+                </div>
+                <div className="p-2.5 text-center">
+                  <div className="text-xs font-bold text-stone-900 truncate">{cuisine}</div>
+                  {!inCity && (
+                    <div className="text-[10px] text-amber-700 font-medium truncate">
+                      Other cities
+                    </div>
+                  )}
+                </div>
+              </button>
+            )
+          })}
         </div>
       </section>
 
@@ -400,57 +412,65 @@ export default function HomeView({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {trendingRestaurants.map((r) => (
-            <button
-              key={r.id}
-              type="button"
-              onClick={() => onOpenRestaurant(r.id)}
-              className="group text-left bg-white rounded-3xl border border-[#E7DFD3] overflow-hidden shadow-2xs hover:shadow-lg transition flex flex-col"
-            >
-              <div className="relative aspect-[16/9] bg-[#F3EDE2] overflow-hidden">
-                <img
-                  src={getCuisineImage(r.cuisine)}
-                  alt={`${r.name} — ${r.cuisine}`}
-                  onError={(e) => {
-                    e.currentTarget.src = FALLBACK_FOOD_SVG
-                  }}
-                  className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-stone-950/60 via-transparent to-transparent" />
-                <div className="absolute top-3 left-3 flex items-center gap-1.5">
-                  <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white/95 text-stone-900 shadow-xs">
-                    {r.cuisine}
-                  </span>
+          {trendingRestaurants.map((r) => {
+            const topDish = r.matching_safe_dishes?.[0]
+            const cardSrc = topDish
+              ? getDishImageMeta(topDish.name, r.cuisine).src
+              : getCuisineImage(r.cuisine)
+            return (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => onOpenRestaurant(r.id)}
+                className="group text-left bg-white rounded-3xl border border-[#E7DFD3] overflow-hidden shadow-2xs hover:shadow-lg transition flex flex-col"
+              >
+                <div className="relative aspect-[16/9] bg-[#F3EDE2] overflow-hidden">
+                  <img
+                    src={cardSrc}
+                    alt={topDish ? `${topDish.name} from ${r.name}` : `${r.name} — ${r.cuisine}`}
+                    onError={(e) => {
+                      e.currentTarget.src = FALLBACK_FOOD_SVG
+                    }}
+                    className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-stone-950/60 via-transparent to-transparent" />
+                  <div className="absolute top-3 left-3 flex items-center gap-1.5">
+                    <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white/95 text-stone-900 shadow-xs">
+                      {r.cuisine}
+                    </span>
+                  </div>
+                  <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between text-white">
+                    <span className="inline-flex items-center gap-1 text-xs font-bold bg-emerald-700 px-2 py-0.5 rounded-lg">
+                      <Star className="w-3 h-3 fill-white" /> {r.rating}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold bg-stone-950/75 px-2.5 py-0.5 rounded-lg backdrop-blur-xs">
+                      <Clock className="w-3 h-3" /> ~{r.estimated_eta_minutes} mins
+                    </span>
+                  </div>
                 </div>
-                <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between text-white">
-                  <span className="inline-flex items-center gap-1 text-xs font-bold bg-emerald-700 px-2 py-0.5 rounded-lg">
-                    <Star className="w-3 h-3 fill-white" /> {r.rating}
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-xs font-semibold bg-stone-950/75 px-2.5 py-0.5 rounded-lg backdrop-blur-xs">
-                    <Clock className="w-3 h-3" /> ~{r.estimated_eta_minutes} mins
-                  </span>
-                </div>
-              </div>
 
-              <div className="p-4 space-y-1.5 flex-1">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-base font-bold text-stone-900 group-hover:text-[#C2410C] transition">
-                    {r.name}
-                  </h3>
-                  <span className="text-xs font-semibold text-stone-500">
-                    {'₹'.repeat(r.price_band || 2)}
-                  </span>
+                <div className="p-4 space-y-1.5 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-base font-bold text-stone-900 group-hover:text-[#C2410C] transition truncate">
+                      {r.name}
+                    </h3>
+                    <span className="text-xs font-semibold text-stone-500 shrink-0">
+                      {'₹'.repeat(r.price_band || 2)}
+                    </span>
+                  </div>
+                  <p className="text-xs text-stone-500 line-clamp-1">
+                    {topDish ? `Featured: ${topDish.name} (₹${topDish.price})` : r.untrusted_merchant_note}
+                  </p>
+                  <div className="pt-1 flex items-center justify-between text-[11px] text-stone-500">
+                    <span>{r.matching_safe_dishes?.length || 0} featured safe dishes</span>
+                    <span className="font-semibold text-[#C2410C] inline-flex items-center gap-1">
+                      Open Menu <ArrowRight className="w-3 h-3" />
+                    </span>
+                  </div>
                 </div>
-                <p className="text-xs text-stone-500 line-clamp-1">{r.untrusted_merchant_note}</p>
-                <div className="pt-1 flex items-center justify-between text-[11px] text-stone-500">
-                  <span>{r.matching_safe_dishes?.length || 0} featured safe dishes</span>
-                  <span className="font-semibold text-[#C2410C] inline-flex items-center gap-1">
-                    Open Menu <ArrowRight className="w-3 h-3" />
-                  </span>
-                </div>
-              </div>
-            </button>
-          ))}
+              </button>
+            )
+          })}
         </div>
       </section>
 

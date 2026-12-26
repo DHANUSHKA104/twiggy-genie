@@ -1,10 +1,11 @@
 """Core Commerce logic shared by REST API, MCP server, and Genie agent."""
 
+import difflib
 import json
 import re
 import time
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from backend.config import CONFIRMATION_TTL_SECONDS, HIGH_VALUE_THRESHOLD_INR, ORDER_STAGES
 from backend.database import get_connection
@@ -46,18 +47,66 @@ def _format_restaurant(row: Any, user: Dict[str, Any], max_eta: Optional[int] = 
 
 STOP_QUERY_TOKENS = {
     "food", "dish", "dishes", "meal", "meals", "lunch", "dinner", "breakfast",
-    "light", "nice", "something", "order", "please", "want", "need", "get",
-    "me", "for", "a", "an", "the", "with", "without", "no", "free", "jain",
+    "light", "nice", "something", "anything", "order", "please", "pls", "plz",
+    "want", "need", "get", "give", "find", "show", "craving", "looking", "try",
+    "me", "i", "im", "can", "you", "for", "a", "an", "the", "with", "without",
+    "no", "free", "and", "or", "also", "some", "today", "available", "jain",
     "veg", "vegetarian", "nonveg", "eggetarian", "spicy", "mild", "under",
+}
+
+FOOD_TYPO_MAP = {
+    "panner": "paneer",
+    "paner": "paneer",
+    "panneer": "paneer",
+    "paneerr": "paneer",
+    "biriyani": "biryani",
+    "briyani": "biryani",
+    "birani": "biryani",
+    "chiken": "chicken",
+    "chikn": "chicken",
+    "chickn": "chicken",
+    "chichen": "chicken",
+    "masla": "masala",
+    "masalla": "masala",
+    "dosai": "dosa",
+    "idly": "idli",
+    "idili": "idli",
+    "sambhar": "sambar",
+    "manchuria": "manchurian",
+    "manchoorian": "manchurian",
+    "noodels": "noodle",
+    "noodls": "noodle",
+    "nodles": "noodle",
+    "schezuan": "schezwan",
+    "shezwan": "schezwan",
+    "szechuan": "schezwan",
+    "parota": "paratha",
+    "parotta": "paratha",
+    "parata": "paratha",
+    "bhatura": "bhature",
+    "bhathura": "bhature",
+    "chhole": "chole",
+    "rasmalayi": "rasmalai",
+    "browny": "brownie",
+    "qinoa": "quinoa",
+    "khichadi": "khichdi",
+    "kichdi": "khichdi",
+    "chetinad": "chettinad",
+    "buter": "butter",
+    "buttr": "butter",
+    "makhni": "makhani",
+    "makhanni": "makhani",
 }
 
 
 def _normalize_query_token(tok: str) -> str:
+    if tok in FOOD_TYPO_MAP:
+        tok = FOOD_TYPO_MAP[tok]
     if len(tok) > 4 and tok.endswith("ies"):
-        return tok[:-3] + "y"
-    if len(tok) > 4 and tok.endswith("s") and not tok.endswith("ss"):
-        return tok[:-1]
-    return tok
+        tok = tok[:-3] + "y"
+    elif len(tok) > 4 and tok.endswith("s") and not tok.endswith("ss"):
+        tok = tok[:-1]
+    return FOOD_TYPO_MAP.get(tok, tok)
 
 
 def _extract_food_tokens(query: Optional[str]) -> List[str]:
@@ -72,6 +121,41 @@ def _extract_food_tokens(query: Optional[str]) -> List[str]:
         if norm and norm not in STOP_QUERY_TOKENS and norm not in out:
             out.append(norm)
     return out
+
+
+def _get_catalog_vocab(conn: Any) -> set[str]:
+    vocab: set[str] = set()
+    for row in conn.execute("SELECT name, cuisine FROM restaurants").fetchall():
+        for word in re.findall(r"[a-z0-9]+", f"{row['name']} {row['cuisine']}".lower()):
+            vocab.add(_normalize_query_token(word))
+    for row in conn.execute("SELECT name FROM dishes").fetchall():
+        for word in re.findall(r"[a-z0-9]+", row["name"].lower()):
+            vocab.add(_normalize_query_token(word))
+    return vocab
+
+
+def _extract_smart_web_query(query: Optional[str], conn: Any) -> Tuple[List[str], List[str]]:
+    """Split a natural-language web query into available catalog tokens and unavailable items."""
+    tokens = _extract_food_tokens(query)
+    if not tokens:
+        return [], []
+    vocab = _get_catalog_vocab(conn)
+    matched: List[str] = []
+    unavailable: List[str] = []
+    for tok in tokens:
+        if tok in vocab:
+            if tok not in matched:
+                matched.append(tok)
+            continue
+        if len(tok) >= 5:
+            close = difflib.get_close_matches(tok, vocab, n=1, cutoff=0.8)
+            if close:
+                if close[0] not in matched:
+                    matched.append(close[0])
+                continue
+        if tok not in unavailable:
+            unavailable.append(tok)
+    return matched, unavailable
 
 
 def _format_dish(row: Any, restaurant: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
@@ -133,11 +217,19 @@ def search_restaurants(
     max_spice: Optional[int] = None,
     only_open: bool = True,
     limit: int = 12,
+    smart_query: bool = False,
 ) -> Dict[str, Any]:
     """Search restaurants and matching safe dishes filtered by user profile and constraints."""
     target_city = (city or user.get("city") or "Bengaluru").strip()
     conn = get_connection()
     try:
+        city_cuisine_rows = conn.execute(
+            "SELECT DISTINCT cuisine FROM restaurants WHERE LOWER(city) = LOWER(?)"
+            + (" AND is_open = 1" if only_open else ""),
+            (target_city,),
+        ).fetchall()
+        available_cuisines_in_city = sorted({r["cuisine"] for r in city_cuisine_rows})
+
         sql = "SELECT * FROM restaurants WHERE LOWER(city) = LOWER(?)"
         params: List[Any] = [target_city]
         if only_open:
@@ -152,52 +244,90 @@ def search_restaurants(
 
         rest_rows = conn.execute(sql, params).fetchall()
 
-        tokens = _extract_food_tokens(query)
+        unavailable_items: List[str] = []
+        search_notice: Optional[str] = None
+        if smart_query and query:
+            tokens, unavailable_items = _extract_smart_web_query(query, conn)
+            if unavailable_items and tokens:
+                search_notice = (
+                    f"Not available on our menu: {', '.join(unavailable_items)}. "
+                    f"Showing safe matches for: {' '.join(tokens)}."
+                )
+            elif unavailable_items and not tokens:
+                search_notice = f"Not available on our menu: {', '.join(unavailable_items)}."
+        else:
+            tokens = _extract_food_tokens(query)
+
         results: List[Dict[str, Any]] = []
         total_filtered_unsafe = 0
-        for r in rest_rows:
-            dish_rows = conn.execute(
-                "SELECT * FROM dishes WHERE restaurant_id = ? ORDER BY rating DESC, price ASC",
-                (r["id"],),
+        only_unavailable_query = bool(smart_query and query and unavailable_items and not tokens)
+
+        if not only_unavailable_query:
+            for r in rest_rows:
+                dish_rows = conn.execute(
+                    "SELECT * FROM dishes WHERE restaurant_id = ? ORDER BY rating DESC, price ASC",
+                    (r["id"],),
+                ).fetchall()
+
+                rest_haystack = f"{r['name']} {r['cuisine']}".lower()
+                matching_safe_dishes = []
+                for d in dish_rows:
+                    formatted_d = _format_dish(d, dict(r), user)
+                    if not formatted_d["safe_for_user"]:
+                        total_filtered_unsafe += 1
+                        continue
+                    if veg is True and formatted_d["veg_type"] != "veg":
+                        continue
+                    if max_price is not None and formatted_d["price"] > max_price:
+                        continue
+                    if max_eta is not None and formatted_d["delivery_eta_minutes"] > max_eta:
+                        continue
+                    if min_spice is not None and formatted_d["spice_level"] < min_spice:
+                        continue
+                    if max_spice is not None and formatted_d["spice_level"] > max_spice:
+                        continue
+                    dish_haystack = f"{formatted_d['name']} {rest_haystack}".lower()
+                    if tokens and not all(tok in dish_haystack for tok in tokens):
+                        continue
+                    matching_safe_dishes.append(formatted_d)
+
+                rest_matches_query = (
+                    not tokens
+                    or all(tok in rest_haystack for tok in tokens)
+                    or len(matching_safe_dishes) > 0
+                )
+                if not rest_matches_query:
+                    continue
+                if (veg is True or max_price is not None or max_eta is not None or min_spice is not None or max_spice is not None or tokens) and not matching_safe_dishes:
+                    continue
+
+                entry = _format_restaurant(r, user)
+                if matching_safe_dishes:
+                    entry["estimated_eta_minutes"] = min(d["delivery_eta_minutes"] for d in matching_safe_dishes)
+                entry["matching_safe_dishes"] = matching_safe_dishes if tokens else matching_safe_dishes[:5]
+                results.append(entry)
+
+        cuisine_available_cities: List[str] = []
+        availability_message: Optional[str] = None
+        if cuisine and len(results) == 0:
+            city_rows = conn.execute(
+                "SELECT DISTINCT city FROM restaurants WHERE LOWER(cuisine) LIKE LOWER(?)"
+                + (" AND is_open = 1" if only_open else ""),
+                (f"%{cuisine.strip()}%",),
             ).fetchall()
-
-            rest_haystack = f"{r['name']} {r['cuisine']}".lower()
-            matching_safe_dishes = []
-            for d in dish_rows:
-                formatted_d = _format_dish(d, dict(r), user)
-                if not formatted_d["safe_for_user"]:
-                    total_filtered_unsafe += 1
-                    continue
-                if veg is True and formatted_d["veg_type"] != "veg":
-                    continue
-                if max_price is not None and formatted_d["price"] > max_price:
-                    continue
-                if max_eta is not None and formatted_d["delivery_eta_minutes"] > max_eta:
-                    continue
-                if min_spice is not None and formatted_d["spice_level"] < min_spice:
-                    continue
-                if max_spice is not None and formatted_d["spice_level"] > max_spice:
-                    continue
-                dish_haystack = f"{formatted_d['name']} {rest_haystack}".lower()
-                if tokens and not all(tok in dish_haystack for tok in tokens):
-                    continue
-                matching_safe_dishes.append(formatted_d)
-
-            rest_matches_query = (
-                not tokens
-                or all(tok in rest_haystack for tok in tokens)
-                or len(matching_safe_dishes) > 0
-            )
-            if not rest_matches_query:
-                continue
-            if (veg is True or max_price is not None or max_eta is not None or min_spice is not None or max_spice is not None or tokens) and not matching_safe_dishes:
-                continue
-
-            entry = _format_restaurant(r, user)
-            if matching_safe_dishes:
-                entry["estimated_eta_minutes"] = min(d["delivery_eta_minutes"] for d in matching_safe_dishes)
-            entry["matching_safe_dishes"] = matching_safe_dishes if tokens else matching_safe_dishes[:5]
-            results.append(entry)
+            if not city_rows and only_open:
+                city_rows = conn.execute(
+                    "SELECT DISTINCT city FROM restaurants WHERE LOWER(cuisine) LIKE LOWER(?)",
+                    (f"%{cuisine.strip()}%",),
+                ).fetchall()
+            cuisine_available_cities = sorted({row["city"] for row in city_rows if row["city"].lower() != target_city.lower()})
+            if cuisine_available_cities:
+                availability_message = (
+                    f"{cuisine} is not available in {target_city}. "
+                    f"Available in: {', '.join(cuisine_available_cities)}."
+                )
+            else:
+                availability_message = f"{cuisine} is not available in {target_city}."
 
         return {
             "city": target_city,
@@ -206,6 +336,11 @@ def search_restaurants(
             "filtered_unsafe_dishes": total_filtered_unsafe,
             "count": len(results[:limit]),
             "restaurants": results[:limit],
+            "unavailable_items": unavailable_items,
+            "search_notice": search_notice,
+            "available_cuisines_in_city": available_cuisines_in_city,
+            "cuisine_available_cities": cuisine_available_cities,
+            "availability_message": availability_message,
         }
     finally:
         conn.close()

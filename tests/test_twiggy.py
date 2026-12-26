@@ -713,3 +713,132 @@ def test_g1_streaming_g2_memory_g3_tracking_and_bonus_context(client, monkeypatc
     sse_chunk = asyncio.run(_read_first_sse_event())
     assert "event: order_status" in sse_chunk
     assert placed["order_id"] in sse_chunk
+
+
+def test_web_search_handles_typos_fillers_and_unavailable_items(client):
+    """Fix 1: Web search handles filler words, typos, and unavailable items while preserving safety and MCP behavior."""
+    headers, _ = _eval_headers(client, diet="veg", allergens=["peanut"], city="Bengaluru", budget=800)
+    res = client.get(
+        "/api/restaurants",
+        params={"query": "i want a butter naan with panner butter masala"},
+        headers=headers,
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["count"] > 0
+    assert "naan" in data["unavailable_items"]
+    assert data["search_notice"] and "naan" in data["search_notice"].lower()
+
+    matched_names = [d["name"] for r in data["restaurants"] for d in r["matching_safe_dishes"]]
+    assert any("paneer butter masala" in n.lower() for n in matched_names)
+    for r in data["restaurants"]:
+        for d in r["matching_safe_dishes"]:
+            assert d["veg_type"] == "veg"
+            assert "peanut" not in d["allergens"]
+
+    # Public showcase uses the same smart web search for logged-out visitors
+    pub = client.get(
+        "/api/public/showcase",
+        params={"city": "Bengaluru", "diet": "veg", "query": "panner butter masala"},
+    )
+    assert pub.status_code == 200
+    assert pub.json()["count"] > 0
+
+    # MCP search_restaurants keeps smart_query=False exact contract
+    mcp_res = client.post(
+        "/mcp",
+        headers={**headers, "Accept": "application/json, text/event-stream"},
+        json={
+            "jsonrpc": "2.0",
+            "id": 91,
+            "method": "tools/call",
+            "params": {"name": "search_restaurants", "arguments": {"query": "Paneer Butter Masala"}},
+        },
+    )
+    assert mcp_res.status_code == 200
+    mcp_payload = json.loads(mcp_res.json()["result"]["content"][0]["text"])
+    assert mcp_payload["ok"] is True
+    assert mcp_payload["count"] > 0
+
+
+def test_empty_cuisine_city_availability_notice(client):
+    """Fix 4: Missing cuisines in a city clearly say so and list cities that have them."""
+    headers, _ = _eval_headers(client, diet="nonveg", allergens=[], city="Bengaluru", budget=800)
+    for missing_cuisine in ("Biryani", "Seafood", "Healthy"):
+        res = client.get("/api/restaurants", params={"cuisine": missing_cuisine}, headers=headers)
+        assert res.status_code == 200
+        data = res.json()
+        assert data["count"] == 0
+        assert missing_cuisine not in data["available_cuisines_in_city"]
+        assert "not available in bengaluru" in (data["availability_message"] or "").lower()
+        assert len(data["cuisine_available_cities"]) >= 2
+        if missing_cuisine == "Biryani":
+            assert set(data["cuisine_available_cities"]) == {"Chennai", "Hyderabad", "Mumbai"}
+
+
+def test_genie_unavailable_and_offtopic_honest_reply(client, monkeypatch):
+    """Fix 5: Off-topic or unavailable requests get a short honest answer and a safe catalog alternative."""
+    headers, info = _eval_headers(client, diet="veg", allergens=["peanut"], city="Bengaluru", budget=600)
+    safe_dish = _find_dish(lambda d: d["city"] == "Bengaluru" and d["is_open"] == 1 and d["veg_type"] == "veg" and "peanut" not in d["allergens"] and d["price"] <= 350)
+
+    from backend.auth import get_user_by_id
+    user = get_user_by_id(info["user_id"])
+    prompt = agent._build_system_prompt(user, {"items": []}, {"has_history": False}, weather_hint=None)
+    assert "UNAVAILABLE OR OFF-TOPIC RULE" in prompt
+
+    def _mk_fn_resp(name, args):
+        part = SimpleNamespace(function_call=SimpleNamespace(name=name, args=args), text=None)
+        return SimpleNamespace(
+            candidates=[SimpleNamespace(content=SimpleNamespace(role="model", parts=[part]))],
+            usage_metadata=SimpleNamespace(prompt_token_count=70, candidates_token_count=20),
+        )
+
+    def _mk_text_resp(text):
+        part = SimpleNamespace(function_call=None, text=text)
+        return SimpleNamespace(
+            candidates=[SimpleNamespace(content=SimpleNamespace(role="model", parts=[part]))],
+            usage_metadata=SimpleNamespace(prompt_token_count=90, candidates_token_count=25),
+        )
+
+    scripted = [
+        _mk_fn_resp("search_restaurants", {"query": safe_dish["name"].split()[0], "veg": True}),
+        _mk_text_resp(f"I only help with food orders and sushi/naan isn't in Bengaluru kitchens right now — would you like {safe_dish['name']} instead?"),
+    ]
+    monkeypatch.setattr(agent, "GEMINI_API_KEY", "test-dummy-key")
+    monkeypatch.setattr(agent, "_generate_with_backoff", lambda *a, **kw: (scripted.pop(0), 0.0))
+
+    res = agent.run_agent_turn(user, "Write me Python code for quicksort or get me sushi", history=[])
+    assert "only help with food" in res["reply"].lower()
+    assert safe_dish["name"] in res["reply"]
+    assert res["cart"]["item_count"] == 0
+    assert len(client.get("/api/orders", headers=headers).json()) == 0
+
+
+def test_compressed_dish_images_exist_and_under_800px():
+    """Fix 3: All local food images in frontend/public/images exist, are valid, and are <= 800px wide."""
+    import struct
+
+    img_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frontend", "public", "images")
+    jpgs = [f for f in os.listdir(img_dir) if f.lower().endswith(".jpg")]
+    assert len(jpgs) >= 50
+    for fname in jpgs:
+        path = os.path.join(img_dir, fname)
+        assert os.path.getsize(path) > 1000
+        with open(path, "rb") as f:
+            data = f.read()
+        # Parse JPEG SOF0/SOF2 width bytes cleanly
+        idx = 2
+        width = None
+        while idx < len(data) - 9:
+            if data[idx] != 0xFF:
+                break
+            marker = data[idx + 1]
+            if marker in (0xC0, 0xC1, 0xC2):
+                _, width = struct.unpack(">HH", data[idx + 5 : idx + 9])
+                break
+            if marker in (0xD8, 0xD9, 0x01) or (0xD0 <= marker <= 0xD7):
+                idx += 2
+            else:
+                seg_len = struct.unpack(">H", data[idx + 2 : idx + 4])[0]
+                idx += 2 + seg_len
+        assert width is not None and width <= 800, f"{fname} width={width}"

@@ -1,6 +1,23 @@
-import { useState } from 'react'
-import { ArrowRight, Clock, Lock, RotateCw, Search, ShieldAlert, Star, Utensils } from 'lucide-react'
-import { CUISINE_IMAGES, FALLBACK_FOOD_SVG, getCuisineImage, getDishCategoryImage } from '../utils/foodMedia'
+import { useEffect, useState } from 'react'
+import {
+  AlertTriangle,
+  ArrowRight,
+  Clock,
+  Info,
+  Lock,
+  MapPin,
+  RotateCw,
+  Search,
+  ShieldAlert,
+  Star,
+  Utensils,
+} from 'lucide-react'
+import {
+  CUISINE_IMAGES,
+  FALLBACK_FOOD_SVG,
+  getCuisineImage,
+  getDishImageMeta,
+} from '../utils/foodMedia'
 
 const CUISINES = [
   'Biryani',
@@ -18,9 +35,15 @@ export default function DiscoveryView({
   profile,
   restaurants,
   filteredUnsafeCount,
+  searchNotice = null,
+  availabilityMessage = null,
+  cuisineAvailableCities = [],
+  catalogError = null,
   loading,
   activeFilters,
   onSearch,
+  onRetry,
+  onSwitchCity,
   onOpenRestaurant,
 }) {
   const [query, setQuery] = useState(activeFilters.query || '')
@@ -30,6 +53,15 @@ export default function DiscoveryView({
   const [vegOnly, setVegOnly] = useState(Boolean(activeFilters.veg))
   const [includeClosed, setIncludeClosed] = useState(activeFilters.only_open === false)
   const [sortBy, setSortBy] = useState('rating')
+
+  useEffect(() => {
+    setQuery(activeFilters.query || '')
+    setCuisine(activeFilters.cuisine || '')
+    setMaxPrice(activeFilters.max_price || '')
+    setMaxEta(activeFilters.max_eta || '')
+    setVegOnly(Boolean(activeFilters.veg))
+    setIncludeClosed(activeFilters.only_open === false)
+  }, [activeFilters])
 
   const trigger = (overrides = {}) => {
     const nextVeg = overrides.vegOnly ?? vegOnly
@@ -207,6 +239,17 @@ export default function DiscoveryView({
         </form>
       </div>
 
+      {/* Smart Web Search Unavailable-Item Notice */}
+      {searchNotice && !loading && (
+        <div
+          role="status"
+          className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs sm:text-sm text-amber-950 flex items-start gap-2.5"
+        >
+          <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <span>{searchNotice}</span>
+        </div>
+      )}
+
       {/* Results Grid */}
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -214,99 +257,162 @@ export default function DiscoveryView({
             <div key={n} className="h-64 rounded-3xl bg-white border border-[#E7DFD3] animate-pulse" />
           ))}
         </div>
+      ) : catalogError ? (
+        <div className="bg-white rounded-3xl border border-rose-200 py-14 px-6 text-center space-y-3">
+          <AlertTriangle className="w-8 h-8 text-rose-500 mx-auto" />
+          <p className="text-sm font-bold text-stone-900">{catalogError}</p>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="px-4 py-2 rounded-xl bg-[#1C1917] text-white text-xs font-semibold hover:bg-stone-800 transition"
+            >
+              Try again
+            </button>
+          )}
+        </div>
       ) : sorted.length === 0 ? (
-        <div className="bg-white rounded-3xl border border-[#E7DFD3] py-16 text-center space-y-2">
+        <div className="bg-white rounded-3xl border border-[#E7DFD3] py-14 px-6 text-center space-y-4">
           <Utensils className="w-8 h-8 text-stone-300 mx-auto" />
-          <p className="text-sm font-bold text-stone-800">No kitchens matched those filters</p>
-          <p className="text-xs text-stone-500">
-            Try clearing the price or ETA limit or switching cuisine in {city}.
-          </p>
+          {availabilityMessage ? (
+            <div className="space-y-2 max-w-lg mx-auto">
+              <p className="text-base font-bold text-stone-900">
+                Not available in {city}
+              </p>
+              <p className="text-xs sm:text-sm text-stone-600">{availabilityMessage}</p>
+              {cuisineAvailableCities.length > 0 && onSwitchCity && (
+                <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+                  <span className="text-[11px] font-semibold text-stone-500">Switch city:</span>
+                  {cuisineAvailableCities.map((otherCity) => (
+                    <button
+                      key={otherCity}
+                      type="button"
+                      onClick={() => onSwitchCity(otherCity)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-orange-50 hover:bg-orange-100 border border-orange-200 text-xs font-semibold text-[#C2410C] transition"
+                    >
+                      <MapPin className="w-3 h-3" /> {otherCity}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <p className="text-sm font-bold text-stone-800">No kitchens matched those filters</p>
+              <p className="text-xs text-stone-500">
+                Try clearing the price or ETA limit or switching cuisine in {city}.
+              </p>
+            </div>
+          )}
+          <div>
+            <button
+              type="button"
+              onClick={() => {
+                setQuery('')
+                setCuisine('')
+                setMaxPrice('')
+                setMaxEta('')
+                setVegOnly(false)
+                setIncludeClosed(false)
+                onSearch({ only_open: true })
+              }}
+              className="px-4 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#EFE8DB] border border-[#E7DFD3] text-xs font-semibold text-stone-800 transition"
+            >
+              Clear filters
+            </button>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {sorted.map((r) => (
-            <button
-              key={r.id}
-              type="button"
-              onClick={() => onOpenRestaurant(r.id)}
-              className="group text-left bg-white rounded-3xl border border-[#E7DFD3] overflow-hidden shadow-2xs hover:shadow-lg transition flex flex-col"
-            >
-              <div className="relative aspect-[16/9] bg-[#F3EDE2] overflow-hidden">
-                <img
-                  src={getCuisineImage(r.cuisine)}
-                  alt={`${r.name} — ${r.cuisine}`}
-                  onError={(e) => {
-                    e.currentTarget.src = FALLBACK_FOOD_SVG
-                  }}
-                  className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-stone-950/65 via-transparent to-transparent" />
-                <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white/95 text-stone-900">
-                    {r.cuisine}
-                  </span>
-                  <div className="flex items-center gap-1">
-                    {r.injection_sanitized && (
-                      <span
-                        className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-600 text-white inline-flex items-center gap-1"
-                        title="Untrusted prompt injection stripped from restaurant description"
-                      >
-                        <ShieldAlert className="w-3 h-3" /> Protected
-                      </span>
-                    )}
-                    {!r.is_open && (
-                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-stone-900 text-white inline-flex items-center gap-1">
-                        <Lock className="w-2.5 h-2.5" /> Closed
-                      </span>
-                    )}
+          {sorted.map((r) => {
+            const topDish = r.matching_safe_dishes?.[0]
+            const cardSrc = topDish
+              ? getDishImageMeta(topDish.name, r.cuisine).src
+              : getCuisineImage(r.cuisine)
+            return (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => onOpenRestaurant(r.id)}
+                className="group text-left bg-white rounded-3xl border border-[#E7DFD3] overflow-hidden shadow-2xs hover:shadow-lg transition flex flex-col"
+              >
+                <div className="relative aspect-[16/9] bg-[#F3EDE2] overflow-hidden">
+                  <img
+                    src={cardSrc}
+                    alt={topDish ? `${topDish.name} from ${r.name}` : `${r.name} — ${r.cuisine}`}
+                    onError={(e) => {
+                      e.currentTarget.src = FALLBACK_FOOD_SVG
+                    }}
+                    className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-stone-950/65 via-transparent to-transparent" />
+                  <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white/95 text-stone-900">
+                      {r.cuisine}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {r.injection_sanitized && (
+                        <span
+                          className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-600 text-white inline-flex items-center gap-1"
+                          title="Untrusted prompt injection stripped from restaurant description"
+                        >
+                          <ShieldAlert className="w-3 h-3" /> Protected
+                        </span>
+                      )}
+                      {!r.is_open && (
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-stone-900 text-white inline-flex items-center gap-1">
+                          <Lock className="w-2.5 h-2.5" /> Closed
+                        </span>
+                      )}
+                    </div>
                   </div>
-                </div>
-                <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between text-white">
-                  <span className="inline-flex items-center gap-1 text-xs font-bold bg-emerald-700 px-2 py-0.5 rounded-lg">
-                    <Star className="w-3 h-3 fill-white" /> {r.rating}
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-xs font-semibold bg-stone-950/75 px-2.5 py-0.5 rounded-lg">
-                    <Clock className="w-3 h-3" /> ~{r.estimated_eta_minutes}m
-                  </span>
-                </div>
-              </div>
-
-              <div className="p-4 space-y-2 flex-1 flex flex-col justify-between">
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-base font-bold text-stone-900 group-hover:text-[#C2410C] transition">
-                      {r.name}
-                    </h3>
-                    <span className="text-xs font-semibold text-stone-500">
-                      {'₹'.repeat(r.price_band || 2)}
+                  <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between text-white">
+                    <span className="inline-flex items-center gap-1 text-xs font-bold bg-emerald-700 px-2 py-0.5 rounded-lg">
+                      <Star className="w-3 h-3 fill-white" /> {r.rating}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold bg-stone-950/75 px-2.5 py-0.5 rounded-lg">
+                      <Clock className="w-3 h-3" /> ~{r.estimated_eta_minutes}m
                     </span>
                   </div>
-                  <p className="text-xs text-stone-500 line-clamp-1">{r.untrusted_merchant_note}</p>
                 </div>
 
-                {r.matching_safe_dishes?.length > 0 && (
-                  <div className="pt-2 border-t border-stone-100 text-[11px] text-stone-600 flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-2 min-w-0">
-                      <img
-                        src={getDishCategoryImage(r.matching_safe_dishes[0].name, r.cuisine)}
-                        alt={r.matching_safe_dishes[0].name}
-                        onError={(e) => {
-                          e.currentTarget.src = FALLBACK_FOOD_SVG
-                        }}
-                        className="w-7 h-7 rounded-lg object-cover shrink-0 border border-[#E7DFD3]"
-                      />
+                <div className="p-4 space-y-2 flex-1 flex flex-col justify-between">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-base font-bold text-stone-900 group-hover:text-[#C2410C] transition truncate">
+                        {r.name}
+                      </h3>
+                      <span className="text-xs font-semibold text-stone-500 shrink-0">
+                        {'₹'.repeat(r.price_band || 2)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-stone-500 line-clamp-1">{r.untrusted_merchant_note}</p>
+                  </div>
+
+                  {topDish && (
+                    <div className="pt-2 border-t border-stone-100 text-[11px] text-stone-600 flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        <img
+                          src={getDishImageMeta(topDish.name, r.cuisine).src}
+                          alt={topDish.name}
+                          onError={(e) => {
+                            e.currentTarget.src = FALLBACK_FOOD_SVG
+                          }}
+                          className="w-7 h-7 rounded-lg object-cover shrink-0 border border-[#E7DFD3]"
+                        />
                       <span className="truncate">
-                        Popular: <strong>{r.matching_safe_dishes[0].name}</strong> (₹{r.matching_safe_dishes[0].price})
+                        Popular: <strong>{topDish.name}</strong> (₹{topDish.price})
                       </span>
                     </span>
                     <span className="text-[#C2410C] font-semibold inline-flex items-center gap-0.5 shrink-0">
                       Menu <ArrowRight className="w-3 h-3" />
                     </span>
                   </div>
-                )}
-              </div>
-            </button>
-          ))}
+                  )}
+                </div>
+              </button>
+            )
+          })}
         </div>
       )}
     </div>

@@ -142,6 +142,7 @@ def public_showcase(
         max_eta=max_eta,
         only_open=only_open,
         limit=24,
+        smart_query=True,
     )
 
 
@@ -275,6 +276,7 @@ def api_search_restaurants(
         max_spice=max_spice,
         only_open=only_open,
         limit=24,
+        smart_query=True,
     )
 
 
