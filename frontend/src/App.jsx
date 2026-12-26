@@ -14,7 +14,7 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react'
-import api, { formatApiError } from './api'
+import api, { formatApiError, registerUnauthorizedHandler, triggerUnauthorizedIfStored } from './api'
 import AuthCard from './components/AuthCard'
 import HomeView from './components/HomeView'
 import DiscoveryView from './components/DiscoveryView'
@@ -78,6 +78,11 @@ export default function App() {
 
   const lastStatusMapRef = useRef({})
   const lastEventTsRef = useRef(0)
+  const discoveryFiltersRef = useRef(discoveryFilters)
+  const guestProfileRef = useRef(guestProfile)
+  const ordersEventSourceRef = useRef(null)
+  discoveryFiltersRef.current = discoveryFilters
+  guestProfileRef.current = guestProfile
   const nextEventTs = () => {
     lastEventTsRef.current = Math.max(Date.now(), lastEventTsRef.current + 1)
     return lastEventTsRef.current
@@ -161,6 +166,32 @@ export default function App() {
   }
 
   useEffect(() => {
+    const handleSessionExpired = () => {
+      localStorage.removeItem('twiggy_token')
+      localStorage.removeItem('twiggy_auth_source')
+      if (ordersEventSourceRef.current) {
+        ordersEventSourceRef.current.close()
+        ordersEventSourceRef.current = null
+      }
+      setUser(null)
+      setAuthSource(null)
+      setCart({ items: [], item_count: 0, total_amount: 0 })
+      setOrders([])
+      setPreferences(null)
+      setLiveStatusMessages([])
+      lastStatusMapRef.current = {}
+      setQueuedPrompt(null)
+      setGenieOpen(false)
+      setCartOpen(false)
+      setMcpOpen(false)
+      setProfileOpen(false)
+      setPage((prev) => (prev === 'orders' ? 'home' : prev))
+      setBanner({ type: 'error', text: 'Your session expired. Please sign in again.' })
+      fetchCatalog(discoveryFiltersRef.current, null, guestProfileRef.current)
+    }
+
+    const unregister = registerUnauthorizedHandler(handleSessionExpired)
+
     if (groupCodeFromUrl) {
       api
         .get(`/group/${encodeURIComponent(groupCodeFromUrl)}`)
@@ -172,7 +203,7 @@ export default function App() {
     if (!token) {
       setCheckingAuth(false)
       fetchCatalog({}, null, guestProfile)
-      return
+      return unregister
     }
 
     api
@@ -183,12 +214,15 @@ export default function App() {
         setAuthSource(storedSource || (res.data.is_eval ? 'demo' : 'account'))
         await Promise.all([refreshAuthedWorkspace(), fetchCatalog({}, res.data, guestProfile)])
       })
-      .catch(() => {
+      .catch((err) => {
+        if (err?.response?.status === 401) return
         localStorage.removeItem('twiggy_token')
         localStorage.removeItem('twiggy_auth_source')
         fetchCatalog({}, null, guestProfile)
       })
       .finally(() => setCheckingAuth(false))
+
+    return unregister
   }, [])
 
   // G3: Live order tracking pushed into chat & orders view via SSE
@@ -197,7 +231,11 @@ export default function App() {
     const token = localStorage.getItem('twiggy_token')
     if (!token) return
 
+    let closedByCleanup = false
+    let probingAuth = false
     const es = new EventSource(`/api/orders/stream?token=${encodeURIComponent(token)}`)
+    ordersEventSourceRef.current = es
+
     es.addEventListener('order_status', (evt) => {
       try {
         const updatedOrders = JSON.parse(evt.data)
@@ -224,7 +262,37 @@ export default function App() {
         // ignore parse error
       }
     })
-    return () => es.close()
+
+    es.onerror = async () => {
+      if (closedByCleanup || probingAuth) return
+      const activeToken = localStorage.getItem('twiggy_token')
+      if (!activeToken) {
+        es.close()
+        return
+      }
+      probingAuth = true
+      try {
+        const res = await fetch('/api/auth/me', {
+          headers: { Authorization: `Bearer ${activeToken}` },
+        })
+        if (res.status === 401) {
+          es.close()
+          triggerUnauthorizedIfStored(true)
+        }
+      } catch {
+        // transient network error; allow SSE reconnect
+      } finally {
+        probingAuth = false
+      }
+    }
+
+    return () => {
+      closedByCleanup = true
+      es.close()
+      if (ordersEventSourceRef.current === es) {
+        ordersEventSourceRef.current = null
+      }
+    }
   }, [user])
 
   // Mint an isolated backend session seamlessly on first action if visitor is browsing as guest
@@ -253,7 +321,9 @@ export default function App() {
         setUser(data)
         fetchCatalog(discoveryFilters, data, guestProfile)
       } catch (err) {
-        setBanner({ type: 'error', text: err.response?.data?.detail || 'Could not switch city' })
+        if (err?.response?.status !== 401) {
+          setBanner({ type: 'error', text: formatApiError(err, 'Could not switch city') })
+        }
       }
     } else {
       const updated = { ...guestProfile, city: newCity, address: `City Center, ${newCity}` }
@@ -270,7 +340,9 @@ export default function App() {
       setCart(data.cart)
       setBanner({ type: 'ok', text: `Added ${dish.name} to your cart (${dish.why_safe})` })
     } catch (err) {
-      setBanner({ type: 'error', text: formatApiError(err, 'Blocked by food safety guardrail') })
+      if (err?.response?.status !== 401) {
+        setBanner({ type: 'error', text: formatApiError(err, 'Blocked by food safety guardrail') })
+      }
     }
   }
 
@@ -281,16 +353,57 @@ export default function App() {
       setGenieOpen(true)
       setQueuedPrompt({ id: `${Date.now()}-${Math.random()}`, text: promptText })
     } catch (err) {
-      setBanner({ type: 'error', text: formatApiError(err, 'Could not start Genie session') })
+      if (err?.response?.status !== 401) {
+        setBanner({ type: 'error', text: formatApiError(err, 'Could not start Genie session') })
+      }
     }
   }
 
   const handleOpenCart = async () => {
     try {
-      await ensureSession()
+      if (user) {
+        const { data } = await api.get('/cart')
+        setCart(data)
+      } else {
+        await ensureSession()
+      }
       setCartOpen(true)
     } catch (err) {
-      setBanner({ type: 'error', text: formatApiError(err, 'Could not load cart') })
+      if (err?.response?.status !== 401) {
+        setBanner({ type: 'error', text: formatApiError(err, 'Could not load cart') })
+      }
+    }
+  }
+
+  const openOrdersPage = async () => {
+    try {
+      if (user) {
+        const { data } = await api.get('/orders')
+        setOrders(data)
+      } else {
+        await ensureSession()
+      }
+      setPage('orders')
+    } catch (err) {
+      if (err?.response?.status !== 401) {
+        setBanner({ type: 'error', text: formatApiError(err, 'Could not load orders') })
+      }
+    }
+  }
+
+  const openGenieDrawer = async () => {
+    try {
+      if (user) {
+        const { data } = await api.get('/cart')
+        setCart(data)
+      } else {
+        await ensureSession()
+      }
+      setGenieOpen(true)
+    } catch (err) {
+      if (err?.response?.status !== 401) {
+        setBanner({ type: 'error', text: formatApiError(err, 'Could not open Genie') })
+      }
     }
   }
 
@@ -481,7 +594,10 @@ export default function App() {
                   key={tab.id}
                   type="button"
                   onClick={async () => {
-                    if (tab.id === 'orders' && !user) await ensureSession()
+                    if (tab.id === 'orders') {
+                      await openOrdersPage()
+                      return
+                    }
                     setPage(tab.id)
                   }}
                   className={`px-3 py-1.5 rounded-lg transition ${
@@ -497,10 +613,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={async () => {
-                await ensureSession()
-                setGenieOpen(true)
-              }}
+              onClick={openGenieDrawer}
               className="px-3.5 py-2 rounded-xl bg-[#C2410C] hover:bg-[#9A3412] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition"
             >
               <Sparkles className="w-3.5 h-3.5" /> Ask Genie
@@ -656,10 +769,7 @@ export default function App() {
       {!genieOpen && (
         <button
           type="button"
-          onClick={async () => {
-            await ensureSession()
-            setGenieOpen(true)
-          }}
+          onClick={openGenieDrawer}
           className="fixed bottom-5 right-5 z-40 px-4 py-3 rounded-full bg-[#1C1917] hover:bg-[#C2410C] text-white text-xs font-semibold shadow-xl border border-stone-700 inline-flex items-center gap-2 transition"
         >
           <Sparkles className="w-4 h-4 text-amber-400" />
@@ -746,6 +856,7 @@ export default function App() {
                 localStorage.setItem('twiggy_auth_source', source)
                 setUser(authedUser)
                 setAuthSource(source)
+                setBanner(null)
                 setAuthModalOpen(false)
                 await Promise.all([refreshAuthedWorkspace(), fetchCatalog(discoveryFilters, authedUser, guestProfile)])
               }}

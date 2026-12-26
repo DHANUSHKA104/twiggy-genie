@@ -31,8 +31,10 @@ export default function MenuView({
 
   useEffect(() => {
     if (!restaurantId) return
+    let cancelled = false
     setLoading(true)
     setError('')
+    setData(null)
     const req = isAuthenticated
       ? api.get(`/restaurants/${encodeURIComponent(restaurantId)}/menu`, {
           params: { safe_only: false },
@@ -46,9 +48,20 @@ export default function MenuView({
         })
 
     req
-      .then((res) => setData(res.data))
-      .catch((err) => setError(err.response?.data?.detail || 'Could not load restaurant menu'))
-      .finally(() => setLoading(false))
+      .then((res) => {
+        if (!cancelled) {
+          setData(res.data)
+          setLoading(false)
+        }
+      })
+      .catch((err) => {
+        if (cancelled || err?.response?.status === 401) return
+        setError(err.response?.data?.detail || 'Could not load restaurant menu')
+        setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [restaurantId, isAuthenticated, profile.city, profile.diet, (profile.allergens || []).join(',')])
 
   const rest = data?.restaurant
@@ -74,7 +87,7 @@ export default function MenuView({
         <ArrowLeft className="w-4 h-4" /> Back to Kitchens
       </button>
 
-      {loading ? (
+      {loading || (!error && !rest) ? (
         <div className="h-72 rounded-3xl bg-white border border-[#E7DFD3] animate-pulse" />
       ) : error ? (
         <div className="p-6 rounded-3xl bg-red-50 border border-red-200 text-sm text-red-800">{error}</div>

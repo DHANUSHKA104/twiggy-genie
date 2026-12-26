@@ -21,13 +21,53 @@ export function formatApiError(err, fallback = 'Something went wrong. Please try
   return fallback
 }
 
+let unauthorizedHandler = null
+let handlingUnauthorized = false
+
+export function registerUnauthorizedHandler(fn) {
+  unauthorizedHandler = fn
+  return () => {
+    if (unauthorizedHandler === fn) unauthorizedHandler = null
+  }
+}
+
+export function triggerUnauthorizedIfStored(hadToken) {
+  if (!hadToken || handlingUnauthorized) return
+  handlingUnauthorized = true
+  try {
+    localStorage.removeItem('twiggy_token')
+    localStorage.removeItem('twiggy_auth_source')
+    unauthorizedHandler?.()
+  } finally {
+    setTimeout(() => {
+      handlingUnauthorized = false
+    }, 400)
+  }
+}
+
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('twiggy_token')
-  if (token) {
+  const url = String(config.url || '')
+  const isSignInOrUp = url.includes('/auth/login') || url.includes('/auth/register')
+  config._hadStoredToken = Boolean(token)
+  config._skipSessionExpiry = isSignInOrUp
+  if (token && !isSignInOrUp) {
     config.headers.Authorization = `Bearer ${token}`
   }
   return config
 })
+
+api.interceptors.response.use(
+  (res) => res,
+  (err) => {
+    const status = err?.response?.status
+    const cfg = err?.config || {}
+    if (status === 401 && cfg._hadStoredToken && !cfg._skipSessionExpiry) {
+      triggerUnauthorizedIfStored(true)
+    }
+    return Promise.reject(err)
+  }
+)
 
 export async function streamGenieChat({ message, history, weatherHint, onEvent }) {
   const token = localStorage.getItem('twiggy_token')
@@ -43,6 +83,11 @@ export async function streamGenieChat({ message, history, weatherHint, onEvent }
       weather_hint: weatherHint || null,
     }),
   })
+
+  if (res.status === 401) {
+    triggerUnauthorizedIfStored(Boolean(token))
+    throw new Error('Your session expired. Please sign in again.')
+  }
 
   if (!res.ok) {
     const errText = await res.text()
