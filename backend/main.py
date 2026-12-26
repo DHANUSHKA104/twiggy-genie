@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -410,6 +410,36 @@ async def api_chat_stream(req: ChatRequest, user=Depends(get_current_user)):
         ),
         media_type="text/event-stream",
     )
+
+
+@app.post("/api/voice/transcribe")
+async def api_voice_transcribe(
+    audio: UploadFile = File(...),
+    duration_seconds: Optional[float] = Form(default=None),
+    user=Depends(get_current_user),
+):
+    """Transcribe short English/Hinglish voice clip in memory using Gemini (never stored on disk)."""
+    raw_bytes = await audio.read(agent.VOICE_MAX_BYTES + 1)
+    if len(raw_bytes) > agent.VOICE_MAX_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Audio clip exceeds {agent.VOICE_MAX_BYTES // (1024 * 1024)} MB limit. Keep recordings under 30 seconds.",
+        )
+    try:
+        transcript = agent.transcribe_audio_with_gemini(
+            audio_bytes=raw_bytes,
+            mime_type=audio.content_type or "",
+            duration_seconds=duration_seconds,
+        )
+    except agent.VoiceInputError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    except agent.QuotaExhaustedError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except agent.LLMTimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {"transcript": transcript, "language_hint": "en/hi"}
 
 
 # ---------------- BONUS: GROUP ORDERS ----------------

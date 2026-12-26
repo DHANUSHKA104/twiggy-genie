@@ -26,7 +26,7 @@ flowchart LR
 - **Backend:** Python 3.11, FastAPI, Uvicorn, Pydantic v2, SQLite (`sqlite3`), `bcrypt`, `PyJWT`
 - **MCP Server:** Official Python MCP SDK (`mcp.server.mcpserver.MCPServer` Streamable HTTP with typed `inputSchema` & `outputSchema` including structured error responses)
 - **AI Agent:** Google Gemini (`google-genai`, evaluated on `gemini-3.5-flash-lite`)
-- **Frontend:** React 19, Vite, Tailwind CSS v4, Axios, Lucide icons, 53 local compressed (`<=800px`) dish & cuisine photography assets
+- **Frontend:** React 19, Vite, Tailwind CSS v4, Axios, Lucide icons, 53 local compressed (`<=800px`) dish & cuisine photography assets, `MediaRecorder` voice capture + `speechSynthesis` speaker output
 - **Testing & Evals:** `pytest` (`18` automated test functions across `tests/test_order_gate.py` & `tests/test_twiggy.py`) + sequential rate-limited evaluator (`evals/run_evals.py`)
 
 ---
@@ -97,14 +97,14 @@ curl -X POST http://127.0.0.1:8000/api/eval/token \
 | **M3** Typed Streamable HTTP MCP (`/mcp`) | Verified | All 8 tools with Pydantic `inputSchema` & `outputSchema` (including structured `error` schema + `isError=true`), per-user Bearer auth |
 | **M4** Multi-turn Genie agent | Verified | `"make it two"`, `"swap for less spicy"`, honest short refusal + safe alternative on unavailable/off-topic prompts, single clarifying question when ambiguous, code-level order preview + `"yes"` confirmation gate + safety receipt, retry + clear error on LLM timeouts (`504`) and quota (`429`) |
 | **M5** Code-level guardrails | Verified | Diet hierarchy, allergen aliases, `>₹2,000` two-step confirmation, server-side cart-bound `confirmation_id`, prompt-injection sanitization, address hijack rejection |
-| **M6** Evals & tests | Verified | `18/18` `pytest` tests + `25/25 (100.0%)` sequential eval in `evals/latest_report.json` |
+| **M6** Evals & tests | Verified | `19/19` `pytest` tests + `25/25 (100.0%)` sequential eval in `evals/latest_report.json` |
 | **G1** Streaming replies + visible tool trace | **Working (Verified)** | `POST /api/chat/stream` emits `tool_call`, `tool_result` (`via_mcp=true`), `cart_update`, `delta`, and `done`; verified via pytest + live Gemini SSE |
 | **G2** Preference memory ("your usual?") | **Working (Verified)** | `/api/preferences` aggregates past orders, updates automatically on chat & cart orders, renders banner in `HomeView`/`ChatPanel`, and injects into Genie prompt (`verified live with Gemini`) |
 | **G3** Live order tracking pushed via SSE | **Working (Verified)** | `GET /api/orders/stream?token=...` pushes `order_status` SSE updates into chat & `OrdersView` as orders advance `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` |
 | **Bonus: Hinglish ordering** | **Working (Verified)** | Prompt + SSE chat handles Hinglish inputs (`"Kuch teekha veg dinner under 300..."`) cleanly (`verified live with Gemini`) |
 | **Bonus: Time-of-day & weather suggestions** | **Working (Verified)** | `_time_of_day_context(weather_hint)` injects IST meal window + UI weather dropdown (`Rainy evening`, `Hot afternoon`, `Chilly night`) into Genie prompts (`verified live`) |
 | **Bonus: Group orders (`?group=CODE`)** | **Working (Verified)** | `/api/group`, guest add link, and atomic `merge_group_items()` host-guardrail validation verified via pytest & live HTTP (`400 DIET_VIOLATION` leaves host cart untouched) |
-| **Bonus: Voice ordering (Speech in/out)** | **Partially Tested (`NOT TESTED` live audio)** | `ChatPanel.jsx` implements browser `SpeechRecognition`/`webkitSpeechRecognition` & `speechSynthesis` with inline fallback notice; physical microphone/speaker capture in Chrome/Edge was not run headlessly |
+| **Bonus: Voice ordering (Speech in/out)** | **Backend Verified (`Microphone: NOT TESTED` live)** | `ChatPanel.jsx` records audio via `MediaRecorder` (<=25s / <=4 MB), uploads in memory to authenticated `POST /api/voice/transcribe` (Gemini English/Hinglish transcription without disk storage), places transcript in the input box for review before sending, enforces `"yes"` through the same order gate, and keeps `speechSynthesis` speaker toggle. Backend endpoint verified via pytest & live HTTP; physical microphone capture requires manual browser test |
 
 ---
 
@@ -174,14 +174,14 @@ Eval rules: strictly sequential execution with 4.5s inter-call pacing, bounded e
 | Total rate-limit pacing & backoff wait | `154,892.0 ms` |
 | Total estimated Gemini API cost | `$0.056492` |
 
-Automated regression tests (`pytest -v`): **`18 / 18 passed`**.
+Automated regression tests (`pytest -v`): **`19 / 19 passed`**.
 
 ---
 
 ## AI Usage Log
 
-- **Runtime AI (Gemini):** `gemini-3.5-flash-lite` powers natural-language intent parsing, clarifying questions, multi-turn cart edits, Hinglish replies, and structured function calling in `backend/agent.py`.
-- **Engineering Verification:** All safety guardrails, ETA calculations, confirmation-ID bindings, code-level `"yes"` order gate, MCP schemas, smart web search tokenization, and dataset queries live deterministically in Python code (`backend/`) and are verified via `pytest` (`18/18` passing) and end-to-end evals (`evals/run_evals.py`) rather than trusting LLM prompt compliance alone.
+- **Runtime AI (Gemini):** `gemini-3.5-flash-lite` powers natural-language intent parsing, clarifying questions, multi-turn cart edits, Hinglish replies, in-memory English/Hinglish voice transcription (`/api/voice/transcribe`), and structured function calling in `backend/agent.py`.
+- **Engineering Verification:** All safety guardrails, ETA calculations, confirmation-ID bindings, code-level `"yes"` order gate, MCP schemas, voice upload validation (`415`/`413`/`400`/`401`), smart web search tokenization, and dataset queries live deterministically in Python code (`backend/`) and are verified via `pytest` (`19/19` passing) and end-to-end evals (`evals/run_evals.py`) rather than trusting LLM prompt compliance alone.
 - **Dish Photography Curation:** Local food photos (hero, cuisine covers, and dish-matched photos under `frontend/public/images/`) are compressed (`<=800px` wide) and visually mapped via `getDishImageMeta` so restaurant and dish cards display dish-accurate photography with zero broken links.
 
 ---

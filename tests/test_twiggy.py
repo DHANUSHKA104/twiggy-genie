@@ -842,3 +842,131 @@ def test_compressed_dish_images_exist_and_under_800px():
                 seg_len = struct.unpack(">H", data[idx + 2 : idx + 4])[0]
                 idx += 2 + seg_len
         assert width is not None and width <= 800, f"{fname} width={width}"
+
+
+def test_voice_transcribe_endpoint_and_order_gate(client, monkeypatch):
+    """Fix 2: Authenticated MediaRecorder -> Gemini transcription endpoint enforces limits and keeps the order gate."""
+    # Unauthenticated upload is rejected
+    unauth = client.post(
+        "/api/voice/transcribe",
+        files={"audio": ("clip.webm", b"RIFF0000WAVE", "audio/webm")},
+    )
+    assert unauth.status_code == 401
+
+    headers, info = _eval_headers(client, diet="veg", allergens=["peanut"], city="Bengaluru", budget=600)
+
+    # Unsupported MIME type rejected (415)
+    bad_mime = client.post(
+        "/api/voice/transcribe",
+        headers=headers,
+        files={"audio": ("note.txt", b"hello", "text/plain")},
+    )
+    assert bad_mime.status_code == 415
+
+    # Empty upload rejected (400)
+    empty_audio = client.post(
+        "/api/voice/transcribe",
+        headers=headers,
+        files={"audio": ("empty.webm", b"", "audio/webm")},
+    )
+    assert empty_audio.status_code == 400
+
+    # Oversized upload rejected (413)
+    huge_bytes = b"0" * (agent.VOICE_MAX_BYTES + 10)
+    too_big = client.post(
+        "/api/voice/transcribe",
+        headers=headers,
+        files={"audio": ("big.webm", huge_bytes, "audio/webm")},
+    )
+    assert too_big.status_code == 413
+
+    # Over-length duration rejected (400)
+    too_long = client.post(
+        "/api/voice/transcribe",
+        headers=headers,
+        data={"duration_seconds": "45"},
+        files={"audio": ("clip.webm", b"webm-audio-bytes", "audio/webm")},
+    )
+    assert too_long.status_code == 400
+
+    # Quota and timeout errors map cleanly to 429 and 504
+    monkeypatch.setattr(agent, "GEMINI_API_KEY", "test-dummy-key")
+    monkeypatch.setattr(agent.time, "sleep", lambda _s: None)
+
+    class _QuotaClient:
+        def __init__(self):
+            self.models = self
+
+        def generate_content(self, **kwargs):
+            raise RuntimeError("429 RESOURCE_EXHAUSTED: retry in 1s")
+
+    monkeypatch.setattr(agent, "_create_genai_client", lambda: _QuotaClient())
+    quota_res = client.post(
+        "/api/voice/transcribe",
+        headers=headers,
+        data={"duration_seconds": "2.4"},
+        files={"audio": ("clip.webm", b"fake-webm-bytes", "audio/webm;codecs=opus")},
+    )
+    assert quota_res.status_code == 429
+
+    class _TimeoutClient:
+        def __init__(self):
+            self.models = self
+
+        def generate_content(self, **kwargs):
+            raise TimeoutError("Timed out")
+
+    monkeypatch.setattr(agent, "_create_genai_client", lambda: _TimeoutClient())
+    timeout_res = client.post(
+        "/api/voice/transcribe",
+        headers=headers,
+        data={"duration_seconds": "2.4"},
+        files={"audio": ("clip.wav", b"RIFF0000WAVEfmt ", "audio/wav")},
+    )
+    assert timeout_res.status_code == 504
+
+    # Successful English/Hinglish transcription returns plain text for input review; spoken "yes" still obeys _gate_order
+    captured_parts = []
+
+    class _OkVoiceClient:
+        def __init__(self):
+            self.models = self
+
+        def generate_content(self, contents, **kwargs):
+            captured_parts.append(contents)
+            part = SimpleNamespace(function_call=None, text="yes")
+            return SimpleNamespace(candidates=[SimpleNamespace(content=SimpleNamespace(role="model", parts=[part]))])
+
+    monkeypatch.setattr(agent, "_create_genai_client", lambda: _OkVoiceClient())
+    ok_res = client.post(
+        "/api/voice/transcribe",
+        headers=headers,
+        data={"duration_seconds": "1.2"},
+        files={"audio": ("yes.webm", b"fake-webm-bytes", "audio/webm")},
+    )
+    assert ok_res.status_code == 200
+    transcript = ok_res.json()["transcript"]
+    assert transcript == "yes"
+    assert len(captured_parts) == 1
+
+    # Add a safe dish to cart, then send spoken transcript "yes" BEFORE any preview -> _gate_order MUST block premature order
+    safe_dish = _find_dish(lambda d: d["city"] == "Bengaluru" and d["is_open"] == 1 and d["veg_type"] == "veg" and "peanut" not in d["allergens"] and d["price"] <= 400)
+    assert client.post("/api/cart/items", json={"dish_id": safe_dish["id"], "quantity": 1}, headers=headers).status_code == 200
+
+    class _GreedyOrderClient:
+        def __init__(self):
+            self.models = self
+            self.calls = 0
+
+        def generate_content(self, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                fc = SimpleNamespace(function_call=SimpleNamespace(name="place_order", args={"confirmation_id": "FAKE"}), text=None)
+                return SimpleNamespace(candidates=[SimpleNamespace(content=SimpleNamespace(role="model", parts=[fc]))], usage_metadata=None)
+            part = SimpleNamespace(function_call=None, text="Please confirm your preview first.")
+            return SimpleNamespace(candidates=[SimpleNamespace(content=SimpleNamespace(role="model", parts=[part]))], usage_metadata=None)
+
+    monkeypatch.setattr(agent, "_create_genai_client", lambda: _GreedyOrderClient())
+    chat_res = client.post("/api/chat", json={"message": transcript}, headers=headers)
+    assert chat_res.status_code == 200
+    assert len(client.get("/api/orders", headers=headers).json()) == 0

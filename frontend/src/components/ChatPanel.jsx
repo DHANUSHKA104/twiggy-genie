@@ -17,7 +17,7 @@ import {
   Wrench,
   XCircle,
 } from 'lucide-react'
-import { streamGenieChat } from '../api'
+import api, { streamGenieChat } from '../api'
 import FormattedMessage from './FormattedMessage'
 
 function ToolTrace({ tools }) {
@@ -116,14 +116,28 @@ export default function ChatPanel({
   const [busy, setBusy] = useState(false)
   const [weatherHint, setWeatherHint] = useState('')
   const [listening, setListening] = useState(false)
+  const [transcribing, setTranscribing] = useState(false)
   const [voiceOut, setVoiceOut] = useState(false)
   const [voiceNotice, setVoiceNotice] = useState('')
   const bottomRef = useRef(null)
-  const recognitionRef = useRef(null)
+  const mediaRecorderRef = useRef(null)
+  const mediaStreamRef = useRef(null)
+  const audioChunksRef = useRef([])
+  const recordStartRef = useRef(0)
+  const recordTimerRef = useRef(null)
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, externalMessages])
+
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current) clearTimeout(recordTimerRef.current)
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((t) => t.stop())
+      }
+    }
+  }, [])
 
   useEffect(() => {
     if (queuedPrompt && !busy) {
@@ -140,34 +154,143 @@ export default function ChatPanel({
     window.speechSynthesis.speak(utter)
   }
 
-  const toggleMic = () => {
+  const stopRecordingStream = () => {
+    if (recordTimerRef.current) {
+      clearTimeout(recordTimerRef.current)
+      recordTimerRef.current = null
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop())
+      mediaStreamRef.current = null
+    }
+  }
+
+  const pickRecordingMime = () => {
+    if (typeof window === 'undefined' || typeof window.MediaRecorder === 'undefined') return ''
+    const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4']
+    for (const mime of candidates) {
+      if (window.MediaRecorder.isTypeSupported?.(mime)) return mime
+    }
+    return ''
+  }
+
+  const toggleMic = async () => {
     setVoiceNotice('')
-    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition
-    if (!SpeechRec) {
-      setVoiceNotice('Voice input requires Chrome or Edge Web Speech API.')
+    if (transcribing) return
+
+    if (listening && mediaRecorderRef.current) {
+      try {
+        mediaRecorderRef.current.stop()
+      } catch {
+        stopRecordingStream()
+        setListening(false)
+      }
       return
     }
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop()
-      setListening(false)
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof window.MediaRecorder === 'undefined') {
+      setVoiceNotice('Voice recording is not supported in this browser. Type your request below.')
       return
     }
-    const rec = new SpeechRec()
-    rec.lang = 'en-IN'
-    rec.interimResults = false
-    rec.onresult = (event) => {
-      const transcript = event.results[0][0].transcript
-      setInput((prev) => (prev ? `${prev} ${transcript}` : transcript))
-      setListening(false)
+
+    let stream
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    } catch (err) {
+      if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
+        setVoiceNotice('Microphone access was blocked. Allow microphone permission in browser settings and retry.')
+      } else if (err?.name === 'NotFoundError') {
+        setVoiceNotice('No microphone was found on this device.')
+      } else {
+        setVoiceNotice('Could not start microphone recording. Check audio device permissions.')
+      }
+      return
     }
-    rec.onerror = () => {
-      setListening(false)
-      setVoiceNotice('Could not capture audio. Please check mic permissions.')
+
+    const mimeType = pickRecordingMime()
+    let recorder
+    try {
+      recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
+    } catch {
+      stream.getTracks().forEach((t) => t.stop())
+      setVoiceNotice('Could not initialize audio recorder in this browser.')
+      return
     }
-    rec.onend = () => setListening(false)
-    recognitionRef.current = rec
+
+    mediaStreamRef.current = stream
+    mediaRecorderRef.current = recorder
+    audioChunksRef.current = []
+    recordStartRef.current = Date.now()
+
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data)
+    }
+
+    recorder.onerror = () => {
+      stopRecordingStream()
+      setListening(false)
+      setVoiceNotice('Recording stopped unexpectedly. Please try again.')
+    }
+
+    recorder.onstop = async () => {
+      const durationSec = Math.max(0.2, (Date.now() - recordStartRef.current) / 1000)
+      stopRecordingStream()
+      setListening(false)
+
+      const chosenMime = (recorder.mimeType || mimeType || 'audio/webm').split(';')[0]
+      const blob = new Blob(audioChunksRef.current, { type: chosenMime })
+      audioChunksRef.current = []
+
+      if (!blob.size) {
+        setVoiceNotice('No audio captured. Hold/speak clearly and tap again to stop.')
+        return
+      }
+      if (blob.size > 4 * 1024 * 1024) {
+        setVoiceNotice('Recording exceeded the 4 MB limit. Please record a shorter clip.')
+        return
+      }
+
+      const ext = chosenMime.includes('ogg') ? 'ogg' : chosenMime.includes('mp4') ? 'mp4' : 'webm'
+      const formData = new FormData()
+      formData.append('audio', blob, `voice-query.${ext}`)
+      formData.append('duration_seconds', durationSec.toFixed(2))
+
+      setTranscribing(true)
+      setVoiceNotice('Transcribing English/Hinglish voice clip...')
+      try {
+        const { data } = await api.post('/voice/transcribe', formData, { timeout: 35000 })
+        const transcript = (data?.transcript || '').trim()
+        if (!transcript) {
+          setVoiceNotice('Could not hear clear speech — try again closer to the mic or type below.')
+          return
+        }
+        setInput((prev) => (prev ? `${prev} ${transcript}` : transcript))
+        setVoiceNotice('Transcript placed in input box — review or edit before sending.')
+      } catch (err) {
+        const status = err.response?.status
+        const detail = err.response?.data?.detail
+        if (status === 429) {
+          setVoiceNotice(detail || 'Voice quota exceeded. Wait a moment or type your request.')
+        } else if (status === 504 || err.code === 'ECONNABORTED') {
+          setVoiceNotice(detail || 'Voice transcription timed out. Record a shorter clip or type below.')
+        } else if (status === 401) {
+          setVoiceNotice('Sign in first to use voice transcription.')
+        } else {
+          setVoiceNotice(detail || 'Voice transcription failed. You can still type your request below.')
+        }
+      } finally {
+        setTranscribing(false)
+      }
+    }
+
     setListening(true)
-    rec.start()
+    setVoiceNotice('Listening (max 25s)... tap mic again to finish.')
+    recorder.start()
+    recordTimerRef.current = setTimeout(() => {
+      if (mediaRecorderRef.current?.state === 'recording') {
+        mediaRecorderRef.current.stop()
+      }
+    }, 25000)
   }
 
   const sendMessage = async (textOverride) => {
@@ -476,12 +599,13 @@ export default function ChatPanel({
         <button
           type="button"
           onClick={toggleMic}
-          className={`p-2.5 rounded-xl border transition ${
+          disabled={transcribing}
+          className={`p-2.5 rounded-xl border transition disabled:opacity-50 ${
             listening
               ? 'bg-red-600 text-white border-red-600 animate-pulse'
               : 'bg-[#FAF7F2] text-stone-700 border-[#E7DFD3] hover:bg-[#F3EDE2]'
           }`}
-          title="Voice ordering (Speech-to-Text)"
+          title={listening ? 'Stop recording voice clip' : 'Record voice clip (English/Hinglish)'}
           aria-label="Voice ordering"
         >
           {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}

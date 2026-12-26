@@ -42,6 +42,78 @@ class LLMTimeoutError(RuntimeError):
     """Raised when Gemini API times out or experiences transient network stalls beyond bounded retries."""
 
 
+VOICE_MAX_BYTES = 4 * 1024 * 1024
+VOICE_MAX_DURATION_S = 30.0
+VOICE_ALLOWED_MIME_TYPES = {
+    "audio/webm",
+    "audio/ogg",
+    "audio/mp4",
+    "audio/mpeg",
+    "audio/mp3",
+    "audio/wav",
+    "audio/x-wav",
+}
+
+
+class VoiceInputError(ValueError):
+    """Raised when uploaded voice audio violates format, size, or duration constraints."""
+
+    def __init__(self, message: str, status_code: int = 400):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def transcribe_audio_with_gemini(
+    audio_bytes: bytes,
+    mime_type: str,
+    duration_seconds: Optional[float] = None,
+) -> str:
+    """Transcribe English or Hinglish spoken audio in RAM with Gemini (never writes audio to disk)."""
+    clean_mime = (mime_type or "").split(";")[0].strip().lower()
+    if clean_mime not in VOICE_ALLOWED_MIME_TYPES:
+        raise VoiceInputError(
+            "Unsupported audio format. Record with WebM, OGG, MP4, MP3, or WAV.",
+            status_code=415,
+        )
+    if not audio_bytes:
+        raise VoiceInputError("Audio recording was empty. Please speak clearly and try again.", status_code=400)
+    if len(audio_bytes) > VOICE_MAX_BYTES:
+        raise VoiceInputError(
+            f"Audio clip exceeds {VOICE_MAX_BYTES // (1024 * 1024)} MB limit. Keep recordings under 30 seconds.",
+            status_code=413,
+        )
+    if duration_seconds is not None and (duration_seconds <= 0 or duration_seconds > VOICE_MAX_DURATION_S):
+        raise VoiceInputError(
+            f"Audio recording must be {int(VOICE_MAX_DURATION_S)} seconds or shorter.",
+            status_code=400,
+        )
+    if not GEMINI_API_KEY:
+        raise RuntimeError("GEMINI_API_KEY is not configured on the server.")
+
+    prompt = (
+        "Transcribe the user's spoken food-ordering request in English or Romanized Hinglish accurately. "
+        "Output ONLY the transcribed plain text with no quotes, labels, timestamps, or commentary. "
+        "Preserve dish names, prices, numbers, and confirmation words like 'yes', 'no', or 'haan' verbatim. "
+        "If there is no intelligible speech, output an empty string."
+    )
+    contents = [
+        types.Content(
+            role="user",
+            parts=[
+                types.Part.from_text(text=prompt),
+                types.Part.from_bytes(data=audio_bytes, mime_type=clean_mime),
+            ],
+        )
+    ]
+    config = types.GenerateContentConfig(temperature=0.0, max_output_tokens=200)
+    resp, _ = _generate_with_backoff(_create_genai_client(), contents=contents, config=config, max_retries=1)
+    candidates = getattr(resp, "candidates", None) or []
+    if not candidates or not getattr(candidates[0], "content", None):
+        return ""
+    parts = getattr(candidates[0].content, "parts", None) or []
+    return " ".join((p.text or "").strip() for p in parts if getattr(p, "text", None)).strip()
+
+
 def _time_of_day_context(weather_hint: Optional[str] = None) -> str:
     now = datetime.now(IST)
     hour = now.hour
