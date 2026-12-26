@@ -64,7 +64,7 @@ uvicorn backend.main:app --host 0.0.0.0 --port 8000
 
 ### 3. Run Regression Tests
 ```bash
-pytest -v tests/test_twiggy.py
+pytest -v
 ```
 
 ---
@@ -102,9 +102,9 @@ curl -X POST http://127.0.0.1:8000/api/eval/token \
 | **G2** Preference memory ("your usual?") | **Working (Verified)** | `/api/preferences` aggregates past orders, updates automatically on chat & cart orders, renders banner in `HomeView`/`ChatPanel`, and injects into Genie prompt (`verified live with Gemini`) |
 | **G3** Live order tracking pushed via SSE | **Working (Verified)** | `GET /api/orders/stream?token=...` pushes `order_status` SSE updates into chat & `OrdersView` as orders advance `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` |
 | **Bonus: Hinglish ordering** | **Working (Verified)** | Prompt + SSE chat handles Hinglish inputs (`"Kuch teekha veg dinner under 300..."`) cleanly (`verified live with Gemini`) |
-| **Bonus: Time-of-day & weather suggestions** | **Working (Verified)** | `_time_of_day_context(weather_hint)` injects IST meal window + UI weather dropdown (`Rainy evening`, `Hot afternoon`, `Chilly night`) into Genie prompts (`verified live`) |
+| **Bonus: Time-of-day & weather suggestions** | **PARTIAL** | `_time_of_day_context(weather_hint)` injects IST meal window + UI weather dropdown (`Rainy evening`, `Hot afternoon`, `Chilly night`) into Genie prompt context, though recommended dishes may change only slightly |
 | **Bonus: Group orders (`?group=CODE`)** | **Working (Verified)** | `/api/group`, guest add link, and atomic `merge_group_items()` host-guardrail validation verified via pytest & live HTTP (`400 DIET_VIOLATION` leaves host cart untouched) |
-| **Bonus: Voice ordering (Speech in/out)** | **Backend Verified (`Microphone: NOT TESTED` live)** | `ChatPanel.jsx` records audio via `MediaRecorder` (<=25s / <=4 MB), uploads in memory to authenticated `POST /api/voice/transcribe` (Gemini English/Hinglish transcription without disk storage), places transcript in the input box for review before sending, enforces `"yes"` through the same order gate, and keeps `speechSynthesis` speaker toggle. Backend endpoint verified via pytest & live HTTP; physical microphone capture requires manual browser test |
+| **Bonus: Voice ordering (Speech in/out)** | **Working (Verified — tested manually on live site)** | `ChatPanel.jsx` records audio via `MediaRecorder` (`250ms` chunking, live mic-level meter, <=25s / <=4 MB), uploads in memory to authenticated `POST /api/voice/transcribe` (Gemini English/Hinglish transcription without disk storage), places transcript in the input box for review before sending, passes confirmations through the order gate, and includes `speechSynthesis` speaker toggle (`"Voice replies on"` / cancel on disable). Backend endpoint verified via `pytest` & spoken `.webm`/`.mp4` tests; physical microphone and spoken replies manually verified working on the live site by user |
 
 ---
 
@@ -160,7 +160,9 @@ Command: `python -m evals.run_evals --limit 25 --fresh` (full trace in [evals/la
 
 Eval rules: strictly sequential execution with 4.5s inter-call pacing, bounded exponential backoff on `429`/`503`/timeout, per-intent checkpointing, and failure counting if a reply is empty, a vague fallback, violates diet/allergen/budget/injection/confirmation invariants, or ignores expected ordering workflow without calling tools.
 
-### Latest 25-Intent Run (`2026-12-26 10:03:40`, `gemini-3.5-flash-lite`)
+### Latest 25-Intent Run (`2026-12-26 10:03:40`, `gemini-3.5-flash-lite`, commit `204b6e1`)
+
+> Note: This 25-intent Gemini evaluation run was recorded at commit `204b6e1` (`2026-12-26 10:03:40`), predating later voice transcription, expanded confirmation-gate, and frontend bugfix commits (`66340bf`–`c54170a`).
 
 | Metric | Measured Value |
 | :--- | :--- |
