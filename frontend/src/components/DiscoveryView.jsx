@@ -126,6 +126,23 @@ export default function DiscoveryView({
               />
               Show closed kitchens
             </label>
+            {(query || cuisine || maxPrice || maxEta || vegOnly || includeClosed) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('')
+                  setCuisine('')
+                  setMaxPrice('')
+                  setMaxEta('')
+                  setVegOnly(false)
+                  setIncludeClosed(false)
+                  onSearch({ only_open: true })
+                }}
+                className="text-xs font-semibold text-[#C2410C] bg-orange-50 hover:bg-orange-100 border border-orange-200 px-3 py-2 rounded-xl transition"
+              >
+                Clear filters
+              </button>
+            )}
           </div>
         </div>
 

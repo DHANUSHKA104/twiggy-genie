@@ -136,7 +136,7 @@ export default function AuthCard({ onAuthenticated }) {
   }
 
   return (
-    <div className="min-h-screen bg-[#FAF7F2] relative overflow-hidden flex items-center justify-center p-4 sm:p-6 lg:p-10">
+    <div className="bg-[#FAF7F2] rounded-3xl relative overflow-hidden flex items-center justify-center p-4 sm:p-6 lg:p-8 shadow-2xl">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute -top-32 -left-24 w-96 h-96 rounded-full bg-orange-200/40 blur-3xl"

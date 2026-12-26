@@ -88,6 +88,15 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' })
   }, [page, selectedRestaurantId])
 
+  useEffect(() => {
+    if (!authModalOpen) return
+    const onKey = (e) => {
+      if (e.key === 'Escape') setAuthModalOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [authModalOpen])
+
   const activeProfile = user || guestProfile
 
   const fetchCatalog = async (filters = {}, currentUser = user, currentGuest = guestProfile) => {
@@ -717,12 +726,17 @@ export default function App() {
       />
 
       {authModalOpen && (
-        <div className="fixed inset-0 z-50 bg-stone-950/60 backdrop-blur-xs overflow-y-auto p-4 flex items-center justify-center">
-          <div className="relative w-full max-w-6xl">
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setAuthModalOpen(false)
+          }}
+          className="fixed inset-0 z-50 bg-stone-950/60 backdrop-blur-xs overflow-y-auto p-3 sm:p-4 flex items-start lg:items-center justify-center"
+        >
+          <div className="relative w-full max-w-6xl my-auto">
             <button
               type="button"
               onClick={() => setAuthModalOpen(false)}
-              className="absolute top-3 right-3 z-10 p-2 rounded-full bg-white border border-stone-300 shadow-md hover:bg-stone-100 text-stone-700"
+              className="sticky top-2 float-right mr-2 mt-2 z-20 p-2 rounded-full bg-white border border-stone-300 shadow-md hover:bg-stone-100 text-stone-700"
               aria-label="Close sign in dialog"
             >
               <X className="w-4 h-4" />

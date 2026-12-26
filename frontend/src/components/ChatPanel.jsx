@@ -505,7 +505,8 @@ export default function ChatPanel({
                 : 'bg-white border-[#E7DFD3] text-stone-600 hover:bg-stone-50'
             }`}
             title={voiceOut ? 'Disable spoken replies' : 'Enable spoken replies'}
-            aria-label="Toggle spoken replies"
+            aria-label={voiceOut ? 'Disable spoken replies' : 'Enable spoken replies'}
+            aria-pressed={voiceOut}
           >
             {voiceOut ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
           </button>
