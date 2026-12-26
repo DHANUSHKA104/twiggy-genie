@@ -166,7 +166,7 @@ STRICT BEHAVIORAL RULES:
 5. MULTI-TURN EDITS: If the user says "make it two" and the cart already has an item, update its quantity using update_cart_item and run preview_order(). If they say "swap X for something less spicy" or "swap for less spicy", remove X (quantity=0 in update_cart_item), search for a lower-spice (max_spice=2) safe alternative, add it, and run preview_order().
 6. CONFIRMATION BEFORE ORDERING:
    - Before placing ANY order, ALWAYS call preview_order() and show the itemized cart, restaurant, total ₹, ETA, and delivery address, then ask the user to confirm (e.g., "Reply 'yes' to place this order").
-   - NEVER call place_order unless the user explicitly confirms in the current turn (e.g., "yes", "confirm", "haan order kar do", "place it") AND you have a valid confirmation_id from preview_order.
+   - NEVER call place_order unless the user explicitly confirms in the current turn (e.g., "yes", "ok", "okay", "sure", "ha", "han", "haa", "haan", "aama", "ok place it", "confirm", "haan order kar do") AND you have a valid confirmation_id from preview_order.
    - If total > ₹2,000, preview_order returns NEEDS_EXTRA_CONFIRMATION. You MUST stop, warn the user about the ₹2,000+ total, and wait for their explicit second confirmation before calling preview_order(confirm_high_value=True) and place_order.
 7. TRANSPARENCY: Never claim an action succeeded unless the tool returned ok=true. Briefly explain why each recommended dish fits (diet, allergen-free, veg filter, spice, price, ETA).
 8. UNAVAILABLE OR OFF-TOPIC RULE: If the user requests a food item not in Twiggy's dataset (e.g. naan, sushi, pizza) or asks an off-topic non-food question (e.g. coding, travel, general trivia), give a short honest 1-2 sentence reply explaining what is unavailable/outside food ordering, and offer 1-2 safe available alternatives found via search_restaurants.
@@ -435,8 +435,28 @@ def _sanitize_trace_args(args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 YES = re.compile(r"\b(yes|yeah|yep|confirm|confirmed|place (it|the order|order)|go ahead|haan|kar do|order kar)\b", re.I)
-NO = re.compile(r"\b(no|not|don'?t|wait|cancel|stop|nahi|mat)\b", re.I)
+YES_WHOLE = re.compile(
+    r"^(?:please[\s,]+)?(?:yes|yeah|yep|ok|okay|sure|ha|han|haa|haan|aama|"
+    r"ok(?:ay)?[\s,]+(?:please[\s,]+)?place (?:it|the order|order)|"
+    r"confirm|confirmed|place (?:it|the order|order)|go ahead|kar do|order kar)"
+    r"(?:[\s,]+please)?[\s.!]*$",
+    re.I,
+)
+NO = re.compile(r"\b(no|not|don'?t|wait|cancel|stop|nahi|mat|nope|never)\b", re.I)
+QUESTION_PREFIX = re.compile(
+    r"^(?:(?:ok|okay|so|hey|hi)\s*,?\s*)?"
+    r"(can|could|would|should|shall|will|is|are|do|does|did|what|which|when|where|why|how|kya)\b",
+    re.I,
+)
 FINAL_NOTE = "\nNo more tool calls. Say plainly what you could not find, offer the closest safe option you saw, and ask one question."
+
+
+def _is_user_confirmed(message: str) -> bool:
+    """Return True only for unambiguous confirmation replies (never questions, negations, or 'ok show me the menu')."""
+    norm = re.sub(r"\s+", " ", (message or "").strip())
+    if not norm or "?" in norm or NO.search(norm) or QUESTION_PREFIX.search(norm):
+        return False
+    return bool(YES_WHOLE.match(norm) or YES.search(norm))
 
 
 def _pending_confirmation(user_id, before: float) -> Optional[str]:
@@ -458,9 +478,9 @@ def _gate_order(user, name, args, message, turn_start):
     if name != "place_order":
         return None
     cid = _pending_confirmation(user["id"], turn_start)
-    if not cid or not YES.search(message) or NO.search(message):
+    if not cid or not _is_user_confirmed(message):
         return {"ok": False, "via_mcp": False, "error_code": "USER_CONFIRMATION_REQUIRED",
-                "error": "Show the cart preview and wait for the user to reply yes."}
+                "error": "Show the cart preview and wait for the user to confirm."}
     args["confirmation_id"] = cid
     return None
 
