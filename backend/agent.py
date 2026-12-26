@@ -116,10 +116,11 @@ def transcribe_audio_with_gemini(
         raise VoiceTranscriptionError("Voice transcription is unavailable because GEMINI_API_KEY is not set.", status_code=503)
 
     prompt = (
-        "Transcribe the user's spoken food-ordering request in English or Romanized Hinglish accurately. "
+        "You are a verbatim speech-to-text transcriber. Listen carefully and transcribe ONLY the exact spoken words "
+        "in English (including Indian English accents) or Hinglish/Hindi written in Latin letters. "
         "Output ONLY the transcribed plain text with no quotes, labels, timestamps, or commentary. "
-        "Preserve dish names, prices, numbers, and confirmation words like 'yes', 'ok', 'no', or 'haan' verbatim. "
-        "If the clip is silence, background noise, a non-speech tone, or unintelligible, output an empty string."
+        "Preserve dish names, numbers, prices, and confirmation words ('yes', 'ok', 'no', 'haan') accurately. "
+        "Never guess, invent, or hallucinate words; if the audio is silence, noise, breathing, or unclear, output an empty string."
     )
     contents = [
         types.Content(

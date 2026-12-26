@@ -140,6 +140,10 @@ export default function ChatPanel({
   const audioChunksRef = useRef([])
   const recordStartRef = useRef(0)
   const recordTimerRef = useRef(null)
+  const meterIntervalRef = useRef(null)
+  const audioCtxRef = useRef(null)
+  const peakRmsRef = useRef(0)
+  const hasMeterSampleRef = useRef(false)
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -148,6 +152,10 @@ export default function ChatPanel({
   useEffect(() => {
     return () => {
       if (recordTimerRef.current) clearTimeout(recordTimerRef.current)
+      if (meterIntervalRef.current) clearInterval(meterIntervalRef.current)
+      if (audioCtxRef.current) {
+        audioCtxRef.current.close?.().catch(() => {})
+      }
       if (mediaStreamRef.current) {
         mediaStreamRef.current.getTracks().forEach((t) => t.stop())
       }
@@ -199,6 +207,14 @@ export default function ChatPanel({
       clearTimeout(recordTimerRef.current)
       recordTimerRef.current = null
     }
+    if (meterIntervalRef.current) {
+      clearInterval(meterIntervalRef.current)
+      meterIntervalRef.current = null
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close?.().catch(() => {})
+      audioCtxRef.current = null
+    }
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((t) => t.stop())
       mediaStreamRef.current = null
@@ -220,6 +236,9 @@ export default function ChatPanel({
 
     if (listening && mediaRecorderRef.current) {
       try {
+        if (mediaRecorderRef.current.state === 'recording') {
+          mediaRecorderRef.current.requestData?.()
+        }
         mediaRecorderRef.current.stop()
       } catch {
         stopRecordingStream()
@@ -233,9 +252,12 @@ export default function ChatPanel({
       return
     }
 
+    setVoiceNotice('Starting microphone...')
     let stream
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      })
     } catch (err) {
       if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
         setVoiceNotice('Microphone access was blocked. Allow microphone permission in browser settings and retry.')
@@ -250,7 +272,15 @@ export default function ChatPanel({
     const mimeType = pickRecordingMime()
     let recorder
     try {
-      recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
+      if (mimeType) {
+        try {
+          recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 128000 })
+        } catch {
+          recorder = new MediaRecorder(stream, { mimeType })
+        }
+      } else {
+        recorder = new MediaRecorder(stream)
+      }
     } catch {
       stream.getTracks().forEach((t) => t.stop())
       setVoiceNotice('Could not initialize audio recorder in this browser.')
@@ -260,7 +290,45 @@ export default function ChatPanel({
     mediaStreamRef.current = stream
     mediaRecorderRef.current = recorder
     audioChunksRef.current = []
-    recordStartRef.current = Date.now()
+    peakRmsRef.current = 0
+    hasMeterSampleRef.current = false
+
+    // Monitor live mic RMS amplitude so the user knows immediately if their mic is picking up sound
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext
+      if (AudioCtx) {
+        const ctx = new AudioCtx()
+        const source = ctx.createMediaStreamSource(stream)
+        const analyser = ctx.createAnalyser()
+        analyser.fftSize = 1024
+        source.connect(analyser)
+        const buf = new Float32Array(analyser.fftSize)
+        audioCtxRef.current = ctx
+        meterIntervalRef.current = setInterval(() => {
+          analyser.getFloatTimeDomainData(buf)
+          let sum = 0
+          for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i]
+          const rms = Math.sqrt(sum / buf.length)
+          hasMeterSampleRef.current = true
+          if (rms > peakRmsRef.current) peakRmsRef.current = rms
+          const secs = Math.max(0, Math.round((Date.now() - (recordStartRef.current || Date.now())) / 1000))
+          const heardVoice = peakRmsRef.current >= 0.008
+          setVoiceNotice(
+            heardVoice
+              ? `Listening (${secs}s) · Voice detected — tap red mic when done`
+              : `Listening (${secs}s) · Speak clearly (waiting for mic sound...)`
+          )
+        }, 250)
+      }
+    } catch {
+      // Optional audio level feedback; recording still works without AudioContext
+    }
+
+    recorder.onstart = () => {
+      recordStartRef.current = Date.now()
+      setListening(true)
+      setVoiceNotice('Listening (0s) · Speak now, then tap red mic when done')
+    }
 
     recorder.ondataavailable = (ev) => {
       if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data)
@@ -273,7 +341,9 @@ export default function ChatPanel({
     }
 
     recorder.onstop = async () => {
-      const durationSec = Math.max(0.2, (Date.now() - recordStartRef.current) / 1000)
+      const durationSec = Math.max(0.2, (Date.now() - (recordStartRef.current || Date.now())) / 1000)
+      const peakRms = peakRmsRef.current
+      const hadMeter = hasMeterSampleRef.current
       stopRecordingStream()
       setListening(false)
 
@@ -282,7 +352,13 @@ export default function ChatPanel({
       audioChunksRef.current = []
 
       if (!blob.size || blob.size < 180 || durationSec < 0.35) {
-        setVoiceNotice('Recording was too short. Tap mic, speak for 1–2 seconds, then tap again to stop.')
+        setVoiceNotice('Recording was too short. Tap mic, wait for red pulse, speak your order, then tap again.')
+        return
+      }
+      if (hadMeter && peakRms < 0.006) {
+        setVoiceNotice(
+          'No microphone sound was detected. Check that your mic is unmuted and the right input device is selected.'
+        )
         return
       }
       if (blob.size > 4 * 1024 * 1024) {
@@ -323,11 +399,10 @@ export default function ChatPanel({
       }
     }
 
-    setListening(true)
-    setVoiceNotice('Listening (max 25s)... tap mic again to finish.')
-    recorder.start()
+    recorder.start(250)
     recordTimerRef.current = setTimeout(() => {
       if (mediaRecorderRef.current?.state === 'recording') {
+        mediaRecorderRef.current.requestData?.()
         mediaRecorderRef.current.stop()
       }
     }, 25000)
